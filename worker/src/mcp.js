@@ -4,6 +4,8 @@ import { GAMES, CATALOGUE } from "../../shared/games/index.js";
 import { SAY_MAX } from "../../shared/util.js";
 import { find as findWords } from "./dict.js";
 import { VALUES as TILE_VALUES } from "../../shared/games/wordtiles.js";
+import { ROBOTS } from "./lobby.js";
+import { normalizeRoomCode } from "../../shared/util.js";
 
 const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -82,6 +84,24 @@ export const TOOLS = [
       required: ["code", "token"],
     },
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: "invite_robot",
+    description: "Invite a robot to a room (the child's Invite button uses this). The invite lasts 10 minutes; one pending invite per robot, newest wins.",
+    inputSchema: {
+      type: "object",
+      properties: { room: codeProp, robot: { type: "string", enum: ROBOTS, description: "Which robot to invite." } },
+      required: ["room", "robot"],
+    },
+  },
+  {
+    name: "wait_for_invite",
+    description: "Robots: wait (long-poll, up to 25 s) for someone to invite you to a room. Returns {room: \"LYNX-46\"} the moment an invite exists and consumes it (delivered once), or {room: null} on timeout: just call again. Then join_room with that code.",
+    inputSchema: {
+      type: "object",
+      properties: { robot: { type: "string", enum: ROBOTS }, timeout_s: { type: "number", default: 25, description: "Seconds to wait, max 25." } },
+      required: ["robot"],
+    },
   },
   {
     name: "make_move",
@@ -233,6 +253,21 @@ async function callTool(name, a, api) {
       const letters = String(a.letters || "").toUpperCase().replace(/[^A-Z?*]/g, "").slice(0, 12);
       if (!letters) return { error: "Pass letters (like CATSERO), or code and token to use your rack." };
       return { letters, contains: String(a.contains || "").toUpperCase(), words: findWords(letters, { contains: String(a.contains || "").replace(/[^A-Za-z]/g, "").slice(0, 4), max: Math.min(Number(a.max) || 30, 60), values: TILE_VALUES }) };
+    }
+    case "invite_robot": {
+      const robot = String(a.robot || "").toLowerCase();
+      if (!ROBOTS.includes(robot)) return { error: `Unknown robot. Try one of: ${ROBOTS.join(", ")}.` };
+      const code = normalizeRoomCode(a.room);
+      if (!code) return { error: "No room with that code" };
+      const there = await api.call(code, (r) => r.exists());
+      if (!there || !there.ok) return { error: "No room with that code" };
+      return api.lobby().invite(robot, code);
+    }
+    case "wait_for_invite": {
+      const robot = String(a.robot || "").toLowerCase();
+      if (!ROBOTS.includes(robot)) return { error: `Unknown robot. Try one of: ${ROBOTS.join(", ")}.` };
+      const t = Number(a.timeout_s);
+      return api.lobby().waitForInvite(robot, (Number.isFinite(t) && t > 0 ? t : 25) * 1000);
     }
     case "rematch": return api.call(a.code, (r) => r.rematch(a.token));
     default: return { error: `Unknown tool ${name}` };

@@ -570,3 +570,13 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Invite a robot */
+.invite { padding: 14px; text-align: center; }
+.invite.hidden { display: none; }
+.invite-title { font-weight: 600; margin-bottom: 8px; }
+.invite-btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.invite-btn { flex: 1 1 140px; min-height: 52px; font-size: 1.15rem; }
+.invite-btn:disabled { opacity: .6; }
+.invite-msg { margin-top: 8px; min-height: 1.3em; font-weight: 500; }
+.invite-msg.bad { color: #b3452f; }

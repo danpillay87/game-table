@@ -2,12 +2,18 @@
 // the room-code chip in the header, and confetti. Each game UI fills in .side-main and .board-wrap.
 import { avatarSVG } from "./avatar.js";
 import { sfx } from "./sound.js";
+import { API } from "./config.js";
 
 export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
   const root = h(`<section class="room ${gameClass}">
     <aside class="side">
       <div class="friend card"><div class="avatar"></div><div class="who"><div class="name"></div><div class="status"><span class="dot"></span><span class="st"></span></div></div></div>
       <div class="bubble hidden" aria-live="polite"></div>
+      <div class="invite card hidden">
+        <div class="invite-title">Invite a robot friend</div>
+        <div class="invite-btns"><button class="btn invite-btn" data-robot="reachy">🤖 Invite Reachy</button><button class="btn invite-btn" data-robot="coglet">🤖 Invite Coglet</button></div>
+        <div class="invite-msg" aria-live="polite"></div>
+      </div>
       <div class="side-main"></div>
     </aside>
     <div class="stage">
@@ -19,6 +25,7 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
   const $ = (s) => root.querySelector(s);
   const shownSpeech = new Set();
   const api = {};
+  let currentRoom = null;
   let bubbleTimer = null, talkTimer = null, seenFirst = false, lastStatus = null;
 
   // Speech bubbles. Only agents (and the built-in practice friend) can make these, and the
@@ -55,6 +62,9 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
     const opp = st.players[1 - seat];
     const me = st.players[seat];
     topMid.innerHTML = `<span class="code-chip">Room <b>${esc(st.room)}</b>${opp ? `<span class="score">${esc(me.name)} ${me.score} · ${opp.score} ${esc(opp.name)}</span>` : ""}</span>`;
+    currentRoom = st.room;
+    // Show the invite buttons until a robot has actually sat down.
+    $(".invite").classList.toggle("hidden", !!opp && opp.kind === "agent");
     const av = $(".friend .avatar");
     const key = opp ? `${opp.name}|${opp.color}|${opp.kind}` : "empty";
     if (av.dataset.key !== key) { av.innerHTML = avatarSVG(opp); av.dataset.key = key; }
@@ -79,6 +89,30 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
     el.classList.add("hidden");
     $(".friend .avatar").classList.remove("talking");
     api.onHush?.();
+  });
+
+  // Invite buttons: ask the backend to tell a robot about this room.
+  const inviteMsg = $(".invite-msg");
+  root.querySelectorAll(".invite-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!currentRoom) return;
+      const robot = btn.dataset.robot;
+      const name = robot === "reachy" ? "Reachy" : "Coglet";
+      sfx.tap();
+      btn.disabled = true;
+      inviteMsg.classList.remove("bad");
+      inviteMsg.textContent = `Asking ${name}...`;
+      try {
+        const r = await fetch(API + "/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "invite_robot", arguments: { room: currentRoom, robot } }) });
+        const j = await r.json();
+        if (j && j.ok) inviteMsg.textContent = `${name} has been invited. Say hi!`;
+        else throw new Error("no");
+      } catch {
+        inviteMsg.classList.add("bad");
+        inviteMsg.textContent = `Oops, ${name} couldn't be reached. Try again in a moment.`;
+      }
+      setTimeout(() => { btn.disabled = false; }, 1500);
+    });
   });
 
   function banner(text, go = false, thinking = false) {

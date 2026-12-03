@@ -4,6 +4,7 @@ import { GAMES, CATALOGUE } from "../../shared/games/index.js";
 import { makeRoomCode, normalizeRoomCode } from "../../shared/util.js";
 
 export { Room } from "./room.js";
+export { Lobby } from "./lobby.js";
 
 function makeApi(env) {
   const stub = (code) => env.ROOMS.get(env.ROOMS.idFromName(code));
@@ -33,6 +34,7 @@ function makeApi(env) {
       return fn(stub(code));
     },
     stub,
+    lobby: () => env.LOBBY.get(env.LOBBY.idFromName("lobby")),
   };
 }
 

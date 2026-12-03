@@ -99,6 +99,24 @@ export class Room extends DurableObject {
     return { ok: true, token: player.token, seat, state: this.viewFor(seat) };
   }
 
+  async exists() { return { ok: !!this.data }; }
+
+  // Plain-English line a robot can speak from: the opponent's last move, then whose turn / game over.
+  turnMessage(seat) {
+    const d = this.data;
+    const opp = d.seats[1 - seat];
+    const skip = new Set(["presence", "speech", "speech_cancelled", "hush", "joined", "rematch", "finished"]);
+    const last = [...(d.changes || [])].reverse().find((c) => c.seat === 1 - seat && !skip.has(c.type));
+    const parts = [];
+    if (last?.text) parts.push(last.text.replace(/[.!]+$/, (m) => (m === "!" ? "!" : "")));
+    if (this.game.isOver(d.gs)) {
+      const w = d.gs.winner;
+      parts.push(w === null || w === undefined ? "Game over: it's a draw." : w === seat ? "Game over: you won!" : `Game over: ${d.seats[w]?.name || "your friend"} won.`);
+    } else if (this.game.needsAction(d.gs, seat)) parts.push("Your turn.");
+    else parts.push(`Waiting for ${opp?.name || "a friend"} to move.`);
+    return parts.map((p) => (/[.!?]$/.test(p) ? p : p + ".")).join(" ");
+  }
+
   async getState(token) {
     if (!this.data) return { error: "No room with that code. Rooms expire after 2 hours of quiet." };
     const seat = this.seatOf(token);
@@ -246,7 +264,7 @@ export class Room extends DurableObject {
     if (!this.data) return { error: "The room expired." };
     this.touchAgent(seat);
     const state = this.viewFor(seat);
-    return { ok: true, timed_out: !ready(), state };
+    return { ok: true, timed_out: !ready(), message: this.turnMessage(seat), game_over: this.game.isOver(this.data.gs), state };
   }
 
   // Long-poll for ANY change after `since` (the version from an earlier state). Lets an agent react
