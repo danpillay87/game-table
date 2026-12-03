@@ -111,6 +111,18 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 }
 .toast.show { transform: translate(-50%, 0); }
 
+/* ---------- loading / offline ---------- */
+.boot { min-height: calc(100vh - var(--top-h) - 40px); display: grid; place-items: center; padding: 20px; }
+.boot-card { text-align: center; padding: 34px 40px; border-radius: 30px; background: var(--card); box-shadow: var(--shadow-pop); max-width: 420px; animation: rise 0.5s var(--ease-spring); }
+.boot-card p { margin: 0 0 6px; font-size: 22px; }
+.boot-card .boot-sub { font-size: 17px; color: var(--ink-soft); margin-bottom: 18px; }
+.boot-mark { width: 92px; height: 92px; animation: bob 3s ease-in-out infinite; filter: drop-shadow(0 8px 10px rgba(160, 100, 120, 0.25)); margin-bottom: 8px; }
+.boot-mark.sad { animation: none; filter: grayscale(0.5) drop-shadow(0 8px 10px rgba(160, 100, 120, 0.2)); }
+.boot-dots i { display: inline-block; width: 10px; height: 10px; margin: 8px 4px 0; border-radius: 50%; background: var(--lilac); animation: dots 1.2s infinite; }
+.boot-dots i:nth-child(2) { animation-delay: 0.15s; background: var(--coral); }
+.boot-dots i:nth-child(3) { animation-delay: 0.3s; background: var(--mint); }
+@media (max-width: 620px) { .boot-card { padding: 26px 22px; } .boot-card p { font-size: 19px; } }
+
 /* ---------- lobby ---------- */
 .lobby { max-width: 1180px; margin: 0 auto; padding: 18px 28px 40px; text-align: center; }
 .hero h1 { font-size: 58px; margin: 6px 0 4px; font-weight: 600; letter-spacing: -0.5px; }

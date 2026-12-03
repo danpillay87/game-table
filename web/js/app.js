@@ -1,15 +1,44 @@
 import { HUMAN_PLAYERS, normalizeRoomCode } from "../shared/util.js";
 import { createRoom, joinRoom, savedToken, saveToken } from "./net.js";
 import { setSound, soundOn, sfx } from "./sound.js";
-import { mountBattleships } from "./games/battleships.js";
-import { mountChess } from "./games/chess.js";
-import { mountWordTiles } from "./games/wordtiles.js";
-import { mountDoodle } from "./games/doodle.js";
+import { API } from "./config.js";
 
 const app = document.getElementById("app");
 const topMid = document.getElementById("top-mid");
-const GAME_UIS = { battleships: mountBattleships, chess: mountChess, "word-tiles": mountWordTiles, doodle: mountDoodle };
+// Each game's code is only downloaded when that game is opened, so the lobby appears quickly.
+const GAME_UIS = {
+  battleships: () => import("./games/battleships.js").then((m) => m.mountBattleships),
+  chess: () => import("./games/chess.js").then((m) => m.mountChess),
+  "word-tiles": () => import("./games/wordtiles.js").then((m) => m.mountWordTiles),
+  doodle: () => import("./games/doodle.js").then((m) => m.mountDoodle),
+};
+window.__gtReady = true; // our scripts loaded: index.html's safety net can stand down
 let current = null; // active game UI (has .destroy)
+let nav = 0; // increments on every route change, so slow loads can't paint over a newer page
+
+const loadingView = (text = "Setting up the table…") => h(`<section class="boot" aria-live="polite"><div class="boot-card">
+  <svg class="boot-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#table-mark"/></svg>
+  <p>${esc(text)}</p><div class="boot-dots"><i></i><i></i><i></i></div></div></section>`);
+
+function offlineView(retry) {
+  const el = h(`<section class="boot" role="alert"><div class="boot-card">
+    <svg class="boot-mark sad" viewBox="0 0 64 64" aria-hidden="true"><use href="#table-mark"/></svg>
+    <p><b>We couldn't reach the game server.</b></p>
+    <p class="boot-sub">Check the internet connection, then try again.</p>
+    <button class="btn" type="button">Try again</button></div></section>`);
+  el.querySelector("button").onclick = () => { sfx.tap(); retry(); };
+  return el;
+}
+
+// Ask the game server if it's there, giving up after ~8 seconds.
+async function serverReachable(ms = 8000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(`${API}/api/games`, { signal: ctl.signal, cache: "no-store" });
+    return r.ok;
+  } catch { return false; } finally { clearTimeout(t); }
+}
 
 export const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -56,8 +85,14 @@ const CARDS = [
   { id: "word-tiles", title: "Word Tiles", live: true, blurb: "Build words from letter tiles on a shared board.", art: "words" },
 ];
 
-function lobby() {
+async function lobby() {
   topMid.innerHTML = "";
+  const me = nav;
+  if (!app.querySelector(".boot")) app.replaceChildren(loadingView());
+  const ok = await serverReachable();
+  if (me !== nav) return;
+  window.__gtReady = true;
+  if (!ok) { app.replaceChildren(offlineView(() => { app.replaceChildren(loadingView()); lobby(); })); return; }
   const el = h(`<section class="lobby">
     <div class="hero"><h1>Pull up a chair!</h1><p>Pick a game. Your robot friend is ready to play.</p></div>
     <div class="games">${CARDS.map((c) => `
@@ -153,15 +188,24 @@ async function room(rawCode) {
     token = r.token;
     saveToken(code, token);
   }
-  const r = await fetch(`${(await import("./config.js")).API}/api/rooms/${code}?token=${token}`).then((x) => x.json()).catch(() => null);
-  if (!r || r.error) { toast(r?.error || "Can't reach the game table right now.", 4000); location.hash = "#/"; return; }
+  const me = nav;
+  if (!app.querySelector(".boot")) app.replaceChildren(loadingView("Getting the room ready…"));
+  const r = await fetch(`${API}/api/rooms/${code}?token=${token}`).then((x) => x.json()).catch(() => null);
+  if (me !== nav) return;
+  if (!r) { window.__gtReady = true; app.replaceChildren(offlineView(() => route())); return; }
+  if (r.error) { toast(r.error, 4000); location.hash = "#/"; return; }
   if (!r.state.you) { saveToken(code, ""); return room(code); } // old seat from an expired room
-  const mount = GAME_UIS[r.state.game];
-  if (!mount) { toast("That game isn't ready yet."); location.hash = "#/"; return; }
+  const load = GAME_UIS[r.state.game];
+  if (!load) { toast("That game isn't ready yet."); location.hash = "#/"; return; }
+  let mount;
+  try { mount = await load(); } catch { window.__gtReady = true; app.replaceChildren(offlineView(() => location.reload())); return; }
+  if (me !== nav) return;
+  window.__gtReady = true;
   current = mount({ app, topMid, code, token, initial: r.state, toast, h, esc });
 }
 
 function route() {
+  nav++;
   current?.destroy?.();
   current = null;
   document.querySelectorAll(".scrim, .confetti").forEach((x) => x.remove());

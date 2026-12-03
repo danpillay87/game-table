@@ -12,6 +12,11 @@
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/wordtiles.css">
   <link rel="stylesheet" href="css/doodle.css">
+  <link rel="modulepreload" href="js/app.js">
+  <link rel="modulepreload" href="js/config.js">
+  <link rel="modulepreload" href="js/net.js">
+  <link rel="modulepreload" href="js/sound.js">
+  <link rel="modulepreload" href="shared/util.js">
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -30,7 +35,21 @@
       <button class="icon-btn" id="sound-btn" aria-pressed="false" title="Sound"><span class="i-sound"></span><span class="sr">Sound</span></button>
     </div>
   </header>
-  <main id="app" tabindex="-1"></main>
+  <main id="app" tabindex="-1">
+    <!-- Shown straight away, before any script runs; the app replaces it with the lobby. -->
+    <section class="boot" aria-live="polite"><div class="boot-card">
+      <svg class="boot-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#table-mark"/></svg>
+      <p>Setting up the table…</p><div class="boot-dots"><i></i><i></i><i></i></div>
+    </div></section>
+  </main>
+  <script>
+    // Safety net: if the app's scripts never start (blocked or failed download), say so kindly.
+    setTimeout(function () {
+      if (window.__gtReady) return;
+      var app = document.getElementById("app");
+      app.innerHTML = '<section class="boot" role="alert"><div class="boot-card"><p><b>Game Table didn\'t finish loading.</b></p><p class="boot-sub">Check the internet connection, then try again.</p><button class="btn" type="button" onclick="location.reload()">Try again</button></div></section>';
+    }, 12000);
+  </script>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">

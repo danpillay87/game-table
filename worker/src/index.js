@@ -49,6 +49,10 @@ export default {
       return new Response("This MCP endpoint speaks Streamable HTTP: POST JSON-RPC here.", { status: 405, headers: cors({ Allow: "POST" }) });
     }
 
+    // A person opening the backend in a browser gets sent to the game; agents and curl still get JSON.
+    if (path === "/" && request.method === "GET" && (request.headers.get("Accept") || "").includes("text/html") && env.SITE_URL) {
+      return new Response(null, { status: 302, headers: { Location: env.SITE_URL, "Cache-Control": "no-store" } });
+    }
     if (path === "/" && request.method === "GET") {
       return json({
         name: "Game Table",
