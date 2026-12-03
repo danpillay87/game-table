@@ -1,0 +1,89 @@
+// Game Table Worker: REST + websocket API for the web UI, and an MCP endpoint for agents.
+import { handleMcp, json, cors, TOOLS } from "./mcp.js";
+import { GAMES, CATALOGUE } from "../../shared/games/index.js";
+import { makeRoomCode, normalizeRoomCode } from "../../shared/util.js";
+
+export { Room } from "./room.js";
+
+function makeApi(env) {
+  const stub = (code) => env.ROOMS.get(env.ROOMS.idFromName(code));
+  return {
+    async create({ game, kind, name, houseBot }) {
+      if (!GAMES[game]) return { error: `Unknown game. Try one of: ${Object.keys(GAMES).join(", ")}.` };
+      for (let i = 0; i < 12; i++) {
+        const code = makeRoomCode();
+        const r = await stub(code).init({ code, game, houseBot: !!houseBot });
+        if (r.ok) {
+          const j = await stub(code).join({ kind, name });
+          return { ...j, code, play_url: env.SITE_URL ? `${env.SITE_URL}#/room/${code}` : undefined };
+        }
+        if (r.error !== "exists") return r;
+      }
+      return { error: "Couldn't find a free room code. Try again." };
+    },
+    async join(rawCode, opts) {
+      const code = normalizeRoomCode(rawCode);
+      if (!code) return { error: 'Room codes look like "OTTER-37".' };
+      const j = await stub(code).join(opts);
+      return j.error ? j : { ...j, code };
+    },
+    async call(rawCode, fn) {
+      const code = normalizeRoomCode(rawCode);
+      if (!code) return { error: 'Room codes look like "OTTER-37".' };
+      return fn(stub(code));
+    },
+    stub,
+  };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
+    const api = makeApi(env);
+
+    if (path === "/mcp") {
+      if (request.method === "POST") return handleMcp(request, api);
+      if (request.method === "DELETE") return new Response(null, { status: 204, headers: cors() });
+      return new Response("This MCP endpoint speaks Streamable HTTP: POST JSON-RPC here.", { status: 405, headers: cors({ Allow: "POST" }) });
+    }
+
+    if (path === "/" && request.method === "GET") {
+      return json({
+        name: "Game Table",
+        about: "Friendly board games for a child and an AI friend. Agents connect over MCP.",
+        mcp: `${url.origin}/mcp`,
+        site: env.SITE_URL || null,
+        source: env.REPO_URL || null,
+        games: CATALOGUE,
+        tools: TOOLS.map((t) => t.name),
+      });
+    }
+
+    if (path === "/api/games") return json({ games: CATALOGUE });
+
+    // Browser (human) endpoints. Humans pick a preset animal name; they never type text.
+    if (path === "/api/rooms" && request.method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      return json(await api.create({ game: b.game, kind: "human", name: b.name, houseBot: b.house_bot }));
+    }
+    let m = path.match(/^\/api\/rooms\/([^/]+)\/join$/);
+    if (m && request.method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      return json(await api.join(decodeURIComponent(m[1]), { kind: "human", name: b.name, token: b.token }));
+    }
+    m = path.match(/^\/api\/rooms\/([^/]+)$/);
+    if (m && request.method === "GET") {
+      return json(await api.call(decodeURIComponent(m[1]), (r) => r.getState(url.searchParams.get("token"))));
+    }
+    m = path.match(/^\/api\/rooms\/([^/]+)\/ws$/);
+    if (m) {
+      const code = normalizeRoomCode(decodeURIComponent(m[1]));
+      if (!code) return new Response("Bad room code", { status: 400 });
+      return api.stub(code).fetch(request);
+    }
+
+    return json({ error: "Not found" }, 404);
+  },
+};

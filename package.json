@@ -1,0 +1,22 @@
+{
+  "name": "game-table",
+  "version": "1.0.0",
+  "description": "Friendly browser board games for a child and an AI friend, with an MCP server so agents and robots can play.",
+  "scripts": {
+    "dev:worker": "wrangler dev --port 8799 --ip 127.0.0.1",
+    "dev:site": "node scripts/serve.mjs",
+    "build:site": "node scripts/build-site.mjs",
+    "deploy:worker": "wrangler deploy",
+    "test:e2e": "node tests/e2e-battleships.mjs",
+    "test:local": "BASE=http://127.0.0.1:8799 node tests/e2e-battleships.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@fontsource-variable/fredoka": "^5.3.0",
+    "wrangler": "^4.170.0"
+  },
+  "private": true
+}

@@ -1,0 +1,166 @@
+import { HUMAN_PLAYERS, normalizeRoomCode } from "../shared/util.js";
+import { createRoom, joinRoom, savedToken, saveToken } from "./net.js";
+import { setSound, soundOn, sfx } from "./sound.js";
+import { mountBattleships } from "./games/battleships.js";
+
+const app = document.getElementById("app");
+const topMid = document.getElementById("top-mid");
+const GAME_UIS = { battleships: mountBattleships };
+let current = null; // active game UI (has .destroy)
+
+export const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+export function toast(msg, ms = 2600) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove("show"), ms);
+}
+
+// ---------- sound toggle ----------
+const soundBtn = document.getElementById("sound-btn");
+const syncSound = () => { soundBtn.setAttribute("aria-pressed", String(soundOn())); soundBtn.title = soundOn() ? "Sound on" : "Sound off"; };
+soundBtn.onclick = () => { setSound(!soundOn()); syncSound(); sfx.pop(); };
+syncSound();
+
+// ---------- who am I (preset animal, never typed) ----------
+const myPick = () => HUMAN_PLAYERS.find((p) => p.name === localStorage.getItem("gt.me")) || HUMAN_PLAYERS[0];
+
+const ART = {
+  battleships: `<svg viewBox="0 0 200 150" preserveAspectRatio="xMidYMax slice"><g class="wave"><path d="M-20 112q20-10 40 0t40 0 40 0 40 0 40 0 40 0v40h-240z" fill="#6fbfca"/></g>
+    <g class="bob"><path d="M48 96h104l-14 22H64z" fill="#ff9e86"/><path d="M48 96h104l-3 5H51z" fill="#ffd0c2"/>
+    <rect x="76" y="70" width="44" height="26" rx="8" fill="#fffaf6"/><rect x="84" y="77" width="9" height="9" rx="3" fill="#8ec5ff"/><rect x="101" y="77" width="9" height="9" rx="3" fill="#8ec5ff"/>
+    <rect x="104" y="52" width="10" height="20" rx="4" fill="#b9a4f0"/><circle cx="112" cy="42" r="6" fill="#fff" opacity=".8"/><circle cx="120" cy="32" r="4" fill="#fff" opacity=".6"/></g>
+    <path d="M-20 122q20-10 40 0t40 0 40 0 40 0 40 0 40 0v40h-240z" fill="#5aa9bf" opacity=".7"/></svg>`,
+  chess: `<svg viewBox="0 0 200 150"><path d="M100 40 176 80 100 120 24 80Z" fill="#fff6ef"/><path d="M24 80 100 120v10L24 90Z" fill="#e4bba6"/><path d="M176 80 100 120v10l76-40Z" fill="#d6a891"/>
+    <path d="M62 80 100 60 138 80 100 100Z" fill="#f0d6c6"/>
+    <g class="bob"><ellipse cx="78" cy="84" rx="14" ry="5" fill="#3d3553" opacity=".15"/><path d="M68 84h20l-3-16h-14z" fill="#b9a4f0"/><circle cx="78" cy="60" r="9" fill="#cbbaf7"/></g>
+    <g class="bob" style="animation-delay:-1.4s"><ellipse cx="122" cy="78" rx="15" ry="5" fill="#3d3553" opacity=".15"/><path d="M110 78h24l-4-12h-16z" fill="#ff9e86"/><path d="M114 66c0-14 6-24 16-24 4 0 6 4 4 8l-6 4 4 12z" fill="#ffb4a2"/><circle cx="126" cy="48" r="2" fill="#3d3553"/></g></svg>`,
+  "word-tiles": `<svg viewBox="0 0 200 150"><g class="bob"><rect x="30" y="54" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="51" y="84" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">W</text></g>
+    <g class="bob" style="animation-delay:-1s"><rect x="79" y="46" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="100" y="76" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">O</text></g>
+    <g class="bob" style="animation-delay:-2s"><rect x="128" y="54" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="149" y="84" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">W</text></g></svg>`,
+};
+const CARDS = [
+  { id: "battleships", title: "Battleships", live: true, blurb: "Hide your fleet, then take turns firing into each other's sea.", art: "sea" },
+  { id: "chess", title: "Chess", live: false, blurb: "Kings, queens and clever little pawns.", art: "chess" },
+  { id: "word-tiles", title: "Word Tiles", live: false, blurb: "Build words from letter tiles on a shared board.", art: "words" },
+];
+
+function lobby() {
+  topMid.innerHTML = "";
+  const el = h(`<section class="lobby">
+    <div class="hero"><h1>Pull up a chair!</h1><p>Pick a game. Your robot friend is ready to play.</p></div>
+    <div class="games">${CARDS.map((c) => `
+      <button class="game-card ${c.live ? "" : "soon"}" data-game="${c.id}" ${c.live ? "" : 'aria-disabled="true"'}>
+        <span class="ribbon ${c.live ? "live" : ""}">${c.live ? "Ready to play" : "Coming soon"}</span>
+        <div class="art ${c.art}">${ART[c.id]}</div>
+        <div class="info"><h2>${c.title}</h2><p>${c.blurb}</p></div>
+      </button>`).join("")}
+    </div></section>`);
+  el.querySelectorAll(".game-card").forEach((b) => b.addEventListener("click", () => {
+    const c = CARDS.find((x) => x.id === b.dataset.game);
+    if (!c.live) { toast(`${c.title} is coming soon!`); return; }
+    sfx.tap();
+    setupSheet(c);
+  }));
+  app.replaceChildren(el);
+}
+
+function pickerHTML() {
+  const me = myPick();
+  return `<div class="players">${HUMAN_PLAYERS.map((p) => `
+    <button class="player-pick" data-name="${p.name}" aria-pressed="${p.name === me.name}">
+      <span class="face" style="background:${p.color}55">${p.icon}</span>${p.name}</button>`).join("")}</div>`;
+}
+function wirePicker(root) {
+  root.querySelectorAll(".player-pick").forEach((b) => b.addEventListener("click", () => {
+    localStorage.setItem("gt.me", b.dataset.name);
+    root.querySelectorAll(".player-pick").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    sfx.pop();
+  }));
+}
+
+function sheet(inner) {
+  const s = h(`<div class="scrim"><div class="sheet card" role="dialog" aria-modal="true">${inner}</div></div>`);
+  s.addEventListener("click", (e) => { if (e.target === s) s.remove(); });
+  document.body.append(s);
+  return s;
+}
+
+function setupSheet(game) {
+  const s = sheet(`
+    <h2>Who's playing ${game.title}?</h2><p class="sub">Choose your animal.</p>
+    ${pickerHTML()}
+    <div class="choices">
+      <button class="btn" data-act="robot">🤖 Play my robot friend</button>
+      <button class="btn lilac" data-act="pebble">Practice with Pebble</button>
+      <div class="full join-row"><input class="code-input" maxlength="12" placeholder="OTTER-37" aria-label="Room code" autocomplete="off" spellcheck="false">
+      <button class="btn mint" data-act="join">Join</button></div>
+    </div>`);
+  wirePicker(s);
+  const input = s.querySelector(".code-input");
+  const go = async (act) => {
+    const me = myPick();
+    s.querySelectorAll(".btn").forEach((b) => (b.disabled = true));
+    try {
+      if (act === "join") {
+        const code = normalizeRoomCode(input.value);
+        if (!code) { toast("Room codes look like OTTER-37"); return; }
+        const r = await joinRoom(code, me.name, savedToken(code));
+        if (r.error) { toast(r.error, 3800); return; }
+        saveToken(r.code, r.token);
+        s.remove();
+        location.hash = `#/room/${r.code}`;
+      } else {
+        const r = await createRoom(game.id, me.name, act === "pebble");
+        if (r.error) { toast(r.error); return; }
+        saveToken(r.code, r.token);
+        s.remove();
+        location.hash = `#/room/${r.code}`;
+      }
+    } catch {
+      toast("Can't reach the game table right now. Check the internet and try again.", 4000);
+    } finally {
+      s.querySelectorAll(".btn").forEach((b) => (b.disabled = false));
+    }
+  };
+  s.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => { sfx.tap(); go(b.dataset.act); }));
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") go("join"); });
+}
+
+async function room(rawCode) {
+  const code = normalizeRoomCode(rawCode);
+  if (!code) { location.hash = "#/"; return; }
+  let token = savedToken(code);
+  if (!token) {
+    // Arrived by link: pick an animal, then take the free seat.
+    const s = sheet(`<h2>Join room ${code}</h2><p class="sub">Choose your animal.</p>${pickerHTML()}<button class="btn" data-act="join">Sit down</button>`);
+    wirePicker(s);
+    await new Promise((res) => s.querySelector("[data-act]").addEventListener("click", res));
+    const r = await joinRoom(code, myPick().name).catch(() => ({ error: "Can't reach the game table right now." }));
+    s.remove();
+    if (r.error) { toast(r.error, 4000); location.hash = "#/"; return; }
+    token = r.token;
+    saveToken(code, token);
+  }
+  const r = await fetch(`${(await import("./config.js")).API}/api/rooms/${code}?token=${token}`).then((x) => x.json()).catch(() => null);
+  if (!r || r.error) { toast(r?.error || "Can't reach the game table right now.", 4000); location.hash = "#/"; return; }
+  if (!r.state.you) { saveToken(code, ""); return room(code); } // old seat from an expired room
+  const mount = GAME_UIS[r.state.game];
+  if (!mount) { toast("That game isn't ready yet."); location.hash = "#/"; return; }
+  current = mount({ app, topMid, code, token, initial: r.state, toast, h, esc });
+}
+
+function route() {
+  current?.destroy?.();
+  current = null;
+  document.querySelectorAll(".scrim, .confetti").forEach((x) => x.remove());
+  const m = location.hash.match(/^#\/room\/([^/?]+)/);
+  if (m) room(decodeURIComponent(m[1]));
+  else lobby();
+  app.focus({ preventScroll: true });
+}
+window.addEventListener("hashchange", route);
+route();
