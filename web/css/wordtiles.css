@@ -128,3 +128,6 @@
   .game-words .w-actions .short { display: inline; }
   .game-words .rack-card { gap: 8px; padding: 14px; }
 }
+@media (min-width: 1100px) {
+  .game-words .w-actions .btn.small { white-space: nowrap; gap: 4px; }
+}
