@@ -69,7 +69,19 @@ export default {
       const fmt = url.searchParams.get("format") || "mcp";
       const strip = (schema) => JSON.parse(JSON.stringify(schema, (k, v) => (k === "default" || k === "maxLength" ? undefined : v)));
       if (fmt === "openai") return json({ tools: TOOLS.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.inputSchema })) });
-      if (fmt === "gemini") return json({ function_declarations: TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: strip(t.inputSchema) })) });
+      if (fmt === "gemini") {
+        // Gemini function declarations use a subset of OpenAPI schema: no anyOf, no empty objects.
+        const decl = TOOLS.map((t) => {
+          const params = strip(t.inputSchema);
+          for (const [k, v] of Object.entries(params.properties || {})) {
+            if (v.anyOf) params.properties[k] = { type: "string", description: `${v.description || ""} Plain text like "B7" or "e4", or JSON text for object moves, e.g. {"guess":"cat"}.`.trim() };
+          }
+          const d = { name: t.name, description: t.description };
+          if (Object.keys(params.properties || {}).length) d.parameters = params;
+          return d;
+        });
+        return json({ function_declarations: decl });
+      }
       return json({ tools: TOOLS });
     }
     if (path === "/api/call" && request.method === "POST") {

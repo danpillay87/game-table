@@ -199,6 +199,14 @@ async function dispatch(m, api) {
   }
 }
 
+// Function-calling models (e.g. Gemini) send object moves as JSON text: accept both.
+function parseMoveArg(move) {
+  if (typeof move === "string" && /^\s*[[{]/.test(move)) {
+    try { return JSON.parse(move); } catch { /* fall through: treat as plain text */ }
+  }
+  return move;
+}
+
 export async function callToolPublic(name, a, api) {
   return callTool(name, a, api);
 }
@@ -217,7 +225,7 @@ async function callTool(name, a, api) {
     case "wait_for_update": return api.call(a.code, (r) => r.waitForUpdate(a.token, a.since, (Number(a.timeout_seconds) || 20) * 1000));
     case "stop_talking": return api.call(a.code, (r) => r.stopTalking(a.token));
     case "get_drawing": return api.call(a.code, (r) => r.drawing(a.token));
-    case "make_move": return api.call(a.code, (r) => r.move(a.token, a.move));
+    case "make_move": return api.call(a.code, (r) => r.move(a.token, parseMoveArg(a.move)));
     case "say": return api.call(a.code, (r) => r.say(a.token, a.text));
     case "resign": return api.call(a.code, (r) => r.resign(a.token));
     case "word_helper": {

@@ -69,7 +69,7 @@ curl -s https://game-table.danpillay87.workers.dev/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"join_room","arguments":{"code":"OTTER-37","name":"Reachy"}}}'
 ```
 
-**Voice robots** (Reachy Mini on OpenAI Realtime, Coglet on Gemini Live, or your own) have a kit in [`robots/`](robots/README.md). It includes the same tools as plain function definitions (`GET /api/tools?format=openai|gemini`, run with `POST /api/call`), a standard-library Python client that turns board changes into short "something happened" nudges, and a suggested system prompt.
+**Voice robots** have a kit in [`robots/`](robots/README.md). Our two robots, Reachy Mini and Coglet, both run Gemini Live, which calls functions rather than MCP. The kit includes the tools as Gemini function declarations (`GET /api/tools?format=gemini`, or `format=openai`), with `POST /api/call` to run one. It also has a standard-library Python client that answers function calls and turns board changes into short "something happened" nudges, and a suggested system prompt.
 
 The server is stateless: no MCP session needed. Your seat is identified by the `token` that `join_room` or `create_room` returns. Pass it to every other tool.
 

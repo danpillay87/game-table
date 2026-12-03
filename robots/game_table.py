@@ -12,11 +12,13 @@ Use it three ways:
            if nudge.hush:     stop_speaking()      # child tapped the bubble: barge-in
            elif nudge.text:   tell_the_model(nudge.text)
 
-   and route the model's function calls to `gt.call(name, **arguments)`.
+   and route the model's function calls (Gemini Live: tool_call.function_calls) through
+   `gt.handle_function_call(name, args)`, which returns (response_dict, png_bytes_or_None).
 
-2. To print function definitions for a model that calls functions instead of MCP:
+2. To print function declarations for a model that calls functions instead of MCP:
 
-       python game_table.py tools --format openai   # or gemini
+       python game_table.py tools                    # Gemini function_declarations (default)
+       python game_table.py tools --format openai    # OpenAI-style function tools
 
 3. To try it from a terminal:
 
@@ -83,6 +85,27 @@ class GameTable:
     def tools(self):
         return self._rpc("tools/list", {})["tools"]
 
+    def handle_function_call(self, name, args=None):
+        """Run one function call from a model and shape the result for a function response.
+
+        Returns (response, png): `response` is a small JSON-safe dict for the function response;
+        `png` is the drawing as PNG bytes for get_drawing (send it to the model as an image input,
+        since Live function responses are JSON), otherwise None.
+        """
+        args = dict(args or {})
+        try:
+            out = self.call(name, **args)
+        except Exception as e:  # network trouble: tell the model rather than crash the robot
+            return {"error": f"Game Table is unreachable right now ({e.__class__.__name__}). Try again in a moment."}, None
+        png = None
+        if isinstance(out, dict) and out.get("image_png_base64"):
+            import base64
+            png = base64.b64decode(out.pop("image_png_base64"))
+        if name in ("join_room", "create_room") and out.get("ok"):
+            self.code, self.token = out["code"], out["token"]
+            self.version = out["state"]["version"]
+        return out, png
+
     # ---- seats ----
     def join(self, code, name=None):
         r = self.call("join_room", code=code, name=name or self.name)
@@ -140,7 +163,7 @@ def describe(changes, state):
     return Nudge(text or None, your_turn=your_turn, finished=finished, state=state, changes=changes)
 
 
-def function_tools(base=DEFAULT_BASE, fmt="openai"):
+def function_tools(base=DEFAULT_BASE, fmt="gemini"):
     req = urllib.request.Request(f"{base.rstrip('/')}/api/tools?format={fmt}", headers=HEADERS)
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read())
@@ -160,7 +183,7 @@ def main(argv=None):
     ap.add_argument("--base", default=DEFAULT_BASE)
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tools", help="print function definitions")
-    t.add_argument("--format", choices=["openai", "gemini", "mcp"], default="openai")
+    t.add_argument("--format", choices=["gemini", "openai", "mcp"], default="gemini")
     for nm in ("watch", "demo"):
         s = sub.add_parser(nm)
         s.add_argument("code")
