@@ -8,19 +8,32 @@ export const ROOM_ANIMALS = [
   "WOLF", "BEAR", "BEE", "CAT", "DOG", "EMU", "HEN", "MOLE", "DEER", "MOTH",
 ];
 
-// Room codes look like OTTER-37: easy for a child to read out to a robot.
-export function makeRoomCode(rng = Math.random) {
+// Room codes. New rooms get THREE parts, LYNX-OTTER-46 (two different animals + two digits,
+// about 17.7 bits, 220,500 codes) so strangers can't guess them; the old two-part form
+// LYNX-46 (about 12 bits) is still accepted so rooms created before this change keep working.
+export function makeRoomCode(rng = Math.random, style = "long") {
   const a = ROOM_ANIMALS[Math.floor(rng() * ROOM_ANIMALS.length)];
   const n = 10 + Math.floor(rng() * 90);
-  return `${a}-${n}`;
+  if (style === "short") return `${a}-${n}`;
+  let b = a;
+  while (b === a) b = ROOM_ANIMALS[Math.floor(rng() * ROOM_ANIMALS.length)];
+  return `${a}-${b}-${n}`;
 }
 
-// Accepts "otter 37", "Otter-37", "OTTER37" -> "OTTER-37". Returns null if not a code.
+// Accepts "otter 37", "Otter-37", "OTTER37" -> "OTTER-37" and
+// "lynx otter 46", "LYNX-OTTER-46", "lynxotter46" -> "LYNX-OTTER-46". Returns null if not a code.
 export function normalizeRoomCode(input) {
   if (typeof input !== "string") return null;
-  const m = input.toUpperCase().replace(/[^A-Z0-9]/g, "").match(/^([A-Z]{2,8})(\d{2})$/);
-  if (!m || !ROOM_ANIMALS.includes(m[1])) return null;
-  return `${m[1]}-${m[2]}`;
+  const m = input.toUpperCase().replace(/[^A-Z0-9]/g, "").match(/^([A-Z]{2,16})(\d{2})$/);
+  if (!m) return null;
+  const [, letters, digits] = m;
+  if (ROOM_ANIMALS.includes(letters)) return `${letters}-${digits}`;
+  for (const a of ROOM_ANIMALS) {
+    if (!letters.startsWith(a)) continue;
+    const b = letters.slice(a.length);
+    if (b !== a && ROOM_ANIMALS.includes(b)) return `${a}-${b}-${digits}`;
+  }
+  return null;
 }
 
 // Preset identities for humans. Children never type a name, so no personal data.
@@ -67,6 +80,8 @@ export function cleanText(raw, max = SAY_MAX) {
   let t = raw
     .normalize("NFKC")
     .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, " ")
+    // brackets, angle brackets, braces and backticks are how text pretends to be a command or markup: drop them
+    .replace(/[\[\]<>`{}]/g, " ")
     // no links, emails, handles or phone numbers on a child's screen
     .replace(/\b(?:https?:\/\/|www\.)\S+/gi, "")
     .replace(/\b\S+\.(?:com|net|org|io|co|uk|gg|ly|me|app|dev|xyz|tv)\b\S*/gi, "")

@@ -2,18 +2,48 @@
 import { handleMcp, json, cors, TOOLS, callToolPublic } from "./mcp.js";
 import { GAMES, CATALOGUE } from "../../shared/games/index.js";
 import { makeRoomCode, normalizeRoomCode } from "../../shared/util.js";
+import { clientIp, ipTag, logEvent, robotAllowed } from "./security.js";
 
 export { Room } from "./room.js";
 export { Lobby } from "./lobby.js";
+export { Limiter } from "./limiter.js";
 
-function makeApi(env) {
+// Per client IP, per minute. Generous for a family (a child makes a handful of calls a minute) but
+// stops a script. [limit, window ms]. RATE_LIMIT_SCALE multiplies every limit (tests / emergencies).
+const LIMITS = {
+  create_room: [20, 60000],
+  join_room: [40, 60000],
+  invite_robot: [20, 60000],
+  get_state: [120, 60000],
+  wait_for_invite: [40, 60000],
+};
+
+function makeApi(env, request) {
+  const ip = clientIp(request, env);
   const stub = (code) => env.ROOMS.get(env.ROOMS.idFromName(code));
   return {
+    // null = fine; otherwise a friendly "slow down" error to return as the tool result.
+    async limit(action) {
+      const [limit, windowMs] = LIMITS[action];
+      try {
+        const scale = Number(env.RATE_LIMIT_SCALE) > 0 ? Number(env.RATE_LIMIT_SCALE) : 1;
+        const r = await env.LIMITER.get(env.LIMITER.idFromName(ip)).hit(action, Math.round(limit * scale), windowMs);
+        if (r.ok) return null;
+        logEvent("rate_limited", { action, ip: await ipTag(ip) });
+        return { error: `Too many requests: slow down a little and try again in ${r.retry_after_s} seconds.`, rate_limited: true, retry_after_s: r.retry_after_s };
+      } catch (e) {
+        logEvent("limiter_error", { action, message: String(e?.message || e).slice(0, 120) });
+        return null; // fail open: a broken limiter must never stop a child playing
+      }
+    },
+    robotAllowed: (robot, key) => robotAllowed(env, robot, key),
     async create({ game, kind, name, houseBot }) {
+      const lim = await this.limit("create_room");
+      if (lim) return lim;
       if (!GAMES[game]) return { error: `Unknown game. Try one of: ${Object.keys(GAMES).join(", ")}.` };
       if (houseBot && GAMES[game].noBot) return { error: "Pebble can't play this one yet. Invite a robot friend instead!" };
       for (let i = 0; i < 12; i++) {
-        const code = makeRoomCode();
+        const code = makeRoomCode(Math.random, String(env.ROOM_CODE_STYLE || "").toLowerCase() === "short" ? "short" : "long");
         const r = await stub(code).init({ code, game, houseBot: !!houseBot });
         if (r.ok) {
           const j = await stub(code).join({ kind, name });
@@ -24,6 +54,8 @@ function makeApi(env) {
       return { error: "Couldn't find a free room code. Try again." };
     },
     async join(rawCode, opts) {
+      const lim = await this.limit("join_room");
+      if (lim) return lim;
       const code = normalizeRoomCode(rawCode);
       if (!code) return { error: 'Room codes look like "OTTER-37".' };
       const j = await stub(code).join(opts);
@@ -44,7 +76,9 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
-    const api = makeApi(env);
+    const api = makeApi(env, request);
+    // 429 for a rate-limited reply, 200 otherwise.
+    const reply = (r) => json(r, r && r.rate_limited ? 429 : 200);
 
     if (path === "/mcp") {
       if (request.method === "POST") return handleMcp(request, api);
@@ -95,21 +129,23 @@ export default {
       const b = await request.json().catch(() => ({}));
       const r = await callToolPublic(b.name, b.arguments || {}, api);
       if (r && r.png) { const { png, ...rest } = r; return json({ ...rest, png_base64: png }); }
-      return json(r);
+      return reply(r);
     }
 
     // Browser (human) endpoints. Humans pick a preset animal name; they never type text.
     if (path === "/api/rooms" && request.method === "POST") {
       const b = await request.json().catch(() => ({}));
-      return json(await api.create({ game: b.game, kind: "human", name: b.name, houseBot: b.house_bot }));
+      return reply(await api.create({ game: b.game, kind: "human", name: b.name, houseBot: b.house_bot }));
     }
     let m = path.match(/^\/api\/rooms\/([^/]+)\/join$/);
     if (m && request.method === "POST") {
       const b = await request.json().catch(() => ({}));
-      return json(await api.join(decodeURIComponent(m[1]), { kind: "human", name: b.name, token: b.token }));
+      return reply(await api.join(decodeURIComponent(m[1]), { kind: "human", name: b.name, token: b.token }));
     }
     m = path.match(/^\/api\/rooms\/([^/]+)$/);
     if (m && request.method === "GET") {
+      const lim = await api.limit("get_state");
+      if (lim) return reply(lim);
       return json(await api.call(decodeURIComponent(m[1]), (r) => r.getState(url.searchParams.get("token"))));
     }
     m = path.match(/^\/api\/rooms\/([^/]+)\/ideas$/);

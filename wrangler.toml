@@ -10,6 +10,13 @@ command = "node scripts/build-wordlist.mjs"
 [vars]
 SITE_URL = "https://danpillay87.github.io/game-table/"
 REPO_URL = "https://github.com/danpillay87/game-table"
+# Robot keys. "off" (default): wait_for_invite ignores `key` and an invite's seat reservation is advisory
+# (a robot is recognised by its name). "on": wait_for_invite needs the right `key`, and only join_room
+# with the right `robot_key` can take a reserved seat. Keys are Wrangler SECRETS, never in this file:
+#   npx wrangler secret put ROBOT_KEY_REACHY   (and ROBOT_KEY_COGLET), then set this to "on" and redeploy.
+ENFORCE_ROBOT_KEY = "off"
+# New rooms get codes like LYNX-OTTER-46. Set to "short" to go back to LYNX-46 (old codes always work).
+ROOM_CODE_STYLE = "long"
 
 [[durable_objects.bindings]]
 name = "ROOMS"
@@ -19,14 +26,30 @@ class_name = "Room"
 name = "LOBBY"
 class_name = "Lobby"
 
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "Limiter"
+
 # SQLite-backed Durable Objects are available on the Workers free plan.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
 
+# Logs on, but WITHOUT per-request invocation logs: those record the full URL, and the room
+# websocket / state URLs carry the seat token in the query string. The Worker writes its own
+# small JSON log lines (rate limits hit, invites refused) that never contain tokens, keys or room codes.
 [observability]
-enabled = false
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+invocation_logs = false
 
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Lobby"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Limiter"]

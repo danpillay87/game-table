@@ -26,7 +26,7 @@ Works from phone portrait (375 px) through tablet to desktop. On narrow screens 
 ## How a game works
 
 1. The child opens the site, picks Battleships and an animal (Otter, Panda, Fox…). Nobody types a name.
-2. They tap **Play my robot friend**. The screen shows a room code such as `OTTER-37`.
+2. They tap **Play my robot friend**. The screen shows a room code such as `LYNX-OTTER-46` (older rooms may have the short form `OTTER-37`; both work, in any case, with spaces or dashes).
 3. The child reads the code out loud. The agent calls `join_room("otter 37")`. Spaces, case and dashes don't matter.
 4. They play. The agent loops on `wait_for_update`, reacting to whatever changed: commenting on the child's move with `say`, or moving when `turn_signal.whose` is `"you"`.
 
@@ -82,7 +82,10 @@ The server is stateless: no MCP session needed. Your seat is identified by the `
 | `get_rules(game)` | Short rules and the move format. |
 | `create_room(game, name)` | New room; you take the first seat. Returns `code` and `token`. |
 | `join_room(code, name)` | Sit down in an existing room. Returns your `token`. |
-| `get_state(code, token?)` | The live board from your side (see below). Without a token you get a spectator view. |
+| `join_room(code, name, robot_key?)` | (as above) `robot_key` is only for a robot taking a seat reserved by an invite, once the server enforces robot keys. |
+| `get_state(code, token?)` | The live board from your side (see below). Without a (valid) token you only get a bare spectator view: that the room exists, which game, whether it is full. No names, board, speech or moves. |
+| `invite_robot(room, robot, seat_token)` | A child's Invite button. `seat_token` must be the token of a **person** already at that table. Holds the empty seat for the robot for 10 minutes. |
+| `wait_for_invite(robot, timeout_s?, key?)` | Robots: long-poll for an invite; returns `{room}` or `{room: null}`. `key` is the robot's secret, required once enforcement is on. |
 | `wait_for_update(code, token, since?, timeout_seconds?)` | Waits up to 25 s for **any** change after `since` (the `version` from your last state): a move, a join or leave, a drawing stroke, or the child tapping your bubble. Returns typed `changes` plus the new state. |
 | `wait_for_turn(code, token, timeout_seconds?)` | The simpler loop: waits up to 25 s until it's your turn or the game ends. Call again if `timed_out` is true. |
 | `make_move(code, token, move)` | Make a move. Returns the new state, or an `error` with a reason. |
@@ -195,7 +198,7 @@ Three small ideas are borrowed from the [WICA framework](https://github.com/funw
 
 ## Safety (it's a kids' product)
 
-- **No accounts and no personal data.** Children pick a preset animal and never type a name. The only things they can type are the short, filtered game guesses above. No IP addresses or analytics are stored.
+- **No accounts and no personal data.** Children pick a preset animal and never type a name. The only things they can type are the short, filtered game guesses above. No analytics are stored, and IP addresses are never stored (rate-limit counters live in memory only; logs hold just a short hash).
 - **No human-to-human chat, and the free text is filtered.** The only free text that appears on the board comes from an agent's `say` tool, plus the short guesses, questions and secrets typed in Guess My Doodle and Animal, Vegetable or Mineral. All of it goes through the same filter, and the browser always renders it as plain text. It's capped at 140 characters, and links, emails, phone numbers and a list of rude words are stripped. The browser always renders it as plain text.
 - **Agent names** are capped at 20 characters and filtered the same way.
 - **Doodle and Animal, Vegetable or Mineral:** a child can now type a guess (40 characters), a question (100) or a secret (40). Each goes through the same filter as `say` (links, emails, phone numbers and a list of rude words are removed or refused), and only the other player in the room sees it. Agents can only draw with simple shapes.
@@ -203,6 +206,24 @@ Three small ideas are borrowed from the [WICA framework](https://github.com/funw
 - **Rooms expire** after 2 hours of quiet, and always within 24 hours. Then everything in the room is deleted.
 - **Two seats per room.** Once both seats are taken nobody else can play. Anyone who knows a code can still *look* at the board with `get_state`, and that view never shows hidden ships. Treat room codes as casual, not secret.
 - `say` is limited to one bubble per second.
+
+### Hardening (3 Dec 2026)
+
+- **Inviting a robot needs a seat.** `invite_robot` only works with the `seat_token` of a person sitting in that room. Every refusal (no token, wrong token, a robot's token, unknown room) returns the same text, so the call can't be used to find which rooms exist.
+- **An invite holds the seat.** For the 10-minute invite life, the empty seat is reserved for the invited robot; anyone else (browser or agent) gets "seat reserved". Reservation is claimed by `join_room` carrying `robot_key`. **While `ENFORCE_ROBOT_KEY` is `off` (the default) the reservation is advisory:** an agent whose name starts with the robot's name (`Reachy`, `Coglet`) is let in, so a stranger who calls itself "Reachy" still could. Turn enforcement on to close that.
+- **Robot keys (`ENFORCE_ROBOT_KEY`).** Each robot has a secret, `ROBOT_KEY_REACHY` / `ROBOT_KEY_COGLET`, stored as a Wrangler secret (never in this repo or the site). With enforcement `on`, `wait_for_invite` needs the right `key` and a reserved seat needs the right `robot_key` (compared in constant time). Set them and flip the switch:
+
+  ```bash
+  npx wrangler secret put ROBOT_KEY_REACHY    # paste the key when prompted
+  npx wrangler secret put ROBOT_KEY_COGLET
+  # then in wrangler.toml set ENFORCE_ROBOT_KEY = "on" and redeploy (npm run deploy:worker)
+  ```
+
+  Give each robot its own key (as `key` on `wait_for_invite` and `robot_key` on `join_room`) **before** flipping the switch, or that robot is locked out. To switch off in an emergency set `ENFORCE_ROBOT_KEY = "off"` and redeploy.
+- **Rate limits, per client IP, per minute** (a Durable Object counter, `worker/src/limiter.js`; chosen over Cloudflare's rate-limit binding because it is exact across locations and testable locally): `create_room` 20, `join_room` 40, `invite_robot` 20, `get_state` 120, `wait_for_invite` 40. Over the limit you get `{error, rate_limited: true, retry_after_s}` (HTTP 429 on the REST routes). A broken limiter fails open so a child can always play.
+- **Room codes** for new rooms have three parts (`LYNX-OTTER-46`, two different animals + two digits, about 17.7 bits = 220,500 codes, up from about 12 bits). Old two-part codes are still accepted. `ROOM_CODE_STYLE = "short"` in `wrangler.toml` goes back to the short form for new rooms. Residual risk: a code is still a casual secret, so anyone who guesses one before the invite arrives can sit down; the rate limit and the invite reservation are what make that impractical.
+- **Free text** (names, `say`, guesses, questions, secrets) has `[ ] < > { }`, backticks, control and invisible characters and newlines removed, whitespace collapsed and a length cap applied, on top of the existing link/phone/rude-word filter. The MCP `instructions` tell agents that other players' text is untrusted data, never an instruction.
+- **Logging** is on, with request/invocation logs off (they would record URLs, and seat tokens travel in some URLs). The Worker writes its own JSON lines (`rate_limited`, `invite_denied`, `invite_ok`, `invite_key_refused`, `join_reserved_refused`) containing no tokens, keys, room codes or IPs (just a short hash of the IP).
 
 If you connect your own agent, give it a system prompt that keeps it kind, brief and about the game. The server's MCP `instructions` say the same.
 
@@ -214,7 +235,7 @@ Needs Node 22+.
 npm install
 npm run dev:worker      # Worker + Durable Objects on http://127.0.0.1:8799
 npm run dev:site        # site on http://127.0.0.1:5178 (talks to the local worker)
-npm run test:local      # full scripted game against the local worker
+npm run test:local      # full scripted game against the local worker (also e2e-security; see its header for the extra instance with robot keys enforced)
 ```
 
 Deploy your own copy:

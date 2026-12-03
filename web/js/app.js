@@ -145,7 +145,7 @@ function setupSheet(game) {
     <div class="choices">
       <button class="btn" data-act="robot">🤖 Play my robot friend</button>
       ${game.id === "avm" ? "" : '<button class="btn lilac" data-act="pebble">Practice with Pebble</button>'}
-      <div class="full join-row"><input class="code-input" maxlength="12" placeholder="OTTER-37" aria-label="Room code" autocomplete="off" spellcheck="false">
+      <div class="full join-row"><input class="code-input" maxlength="24" placeholder="LYNX-OTTER-46" aria-label="Room code" autocomplete="off" spellcheck="false">
       <button class="btn mint" data-act="join">Join</button></div>
     </div>`);
   wirePicker(s);
@@ -156,7 +156,7 @@ function setupSheet(game) {
     try {
       if (act === "join") {
         const code = normalizeRoomCode(input.value);
-        if (!code) { toast("Room codes look like OTTER-37"); return; }
+        if (!code) { toast("Room codes look like LYNX-OTTER-46"); return; }
         const r = await joinRoom(code, me.name, savedToken(code));
         if (r.error) { toast(r.error, 3800); return; }
         saveToken(r.code, r.token);

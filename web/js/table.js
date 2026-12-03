@@ -3,6 +3,7 @@
 import { avatarSVG } from "./avatar.js";
 import { sfx } from "./sound.js";
 import { API } from "./config.js";
+import { savedToken } from "./net.js";
 
 export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
   const root = h(`<section class="room ${gameClass}">
@@ -103,7 +104,7 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
       inviteMsg.classList.remove("bad");
       inviteMsg.textContent = `Asking ${name}...`;
       try {
-        const r = await fetch(API + "/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "invite_robot", arguments: { room: currentRoom, robot } }) });
+        const r = await fetch(API + "/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "invite_robot", arguments: { room: currentRoom, robot, seat_token: savedToken(currentRoom) } }) });
         const j = await r.json();
         if (j && j.ok) inviteMsg.textContent = `${name} has been invited. Say hi!`;
         else throw new Error("no");

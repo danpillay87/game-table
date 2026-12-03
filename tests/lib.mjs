@@ -1,6 +1,10 @@
 // Shared helpers for the end-to-end tests: a tiny MCP client and a scripted "human"
 // that talks to the Worker exactly like the web UI does (REST + websocket).
 export const BASE = (process.env.BASE || "https://game-table.danpillay87.workers.dev").replace(/\/$/, "");
+// Each test process gets its own fake client IP, so per-IP rate limits never leak between suites.
+// Only a Worker started with TEST_MODE=1 (local dev) honours the header; production ignores it.
+export const TEST_IP = process.env.TEST_IP || `t${Math.random().toString(36).slice(2, 10)}`;
+export const ipHeader = (ip = TEST_IP) => ({ "X-Test-Ip": ip });
 export const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 export const assert = (cond, msg) => { if (!cond) { throw new Error("ASSERT: " + msg); } };
 
@@ -9,7 +13,7 @@ let rpcId = 0;
 export async function rpc(method, params) {
   const res = await fetch(`${BASE}/mcp`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18" },
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18", ...ipHeader() },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
   });
   assert(res.ok, `${method} HTTP ${res.status}`);
@@ -27,7 +31,7 @@ export class Human {
   constructor(game = "battleships") { this.game = game; this.state = null; this.errors = []; this.waiters = []; }
   async create() {
     const r = await (await fetch(`${BASE}/api/rooms`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json", ...ipHeader() },
       body: JSON.stringify({ game: this.game, name: "Otter" }),
     })).json();
     assert(r.ok && r.code && r.token, "human create room: " + JSON.stringify(r));
@@ -37,7 +41,7 @@ export class Human {
   }
   async join(code) {
     const r = await (await fetch(`${BASE}/api/rooms/${encodeURIComponent(code)}/join`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json", ...ipHeader() },
       body: JSON.stringify({ name: "Fox" }),
     })).json();
     assert(r.ok && r.token, "human join room: " + JSON.stringify(r));

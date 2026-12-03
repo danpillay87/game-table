@@ -3,11 +3,11 @@
   "version": "1.0.0",
   "description": "Friendly browser board games for a child and an AI friend, with an MCP server so agents and robots can play.",
   "scripts": {
-    "dev:worker": "wrangler dev --port 8799 --ip 127.0.0.1",
+    "dev:worker": "wrangler dev --port 8799 --ip 127.0.0.1 --var TEST_MODE:1",
     "dev:site": "node scripts/serve.mjs",
     "build:site": "node scripts/build-site.mjs",
     "deploy:worker": "wrangler deploy",
-    "test:e2e": "node scripts/build-wordlist.mjs && node tests/e2e-battleships.mjs && node tests/e2e-chess.mjs && node tests/e2e-wordtiles.mjs && node tests/e2e-doodle.mjs && node tests/e2e-avm.mjs && node tests/e2e-agent-loop.mjs && node tests/e2e-invite.mjs && node tests/e2e-robot-client.mjs && node tests/gemini-kit.mjs && node tests/http.mjs",
+    "test:e2e": "node scripts/build-wordlist.mjs && node tests/e2e-battleships.mjs && node tests/e2e-chess.mjs && node tests/e2e-wordtiles.mjs && node tests/e2e-doodle.mjs && node tests/e2e-avm.mjs && node tests/e2e-agent-loop.mjs && node tests/e2e-invite.mjs && node tests/e2e-security.mjs && node tests/e2e-robot-client.mjs && node tests/gemini-kit.mjs && node tests/http.mjs",
     "test:local": "BASE=http://127.0.0.1:8799 npm run test:e2e",
     "test:rules": "node scripts/build-wordlist.mjs && node tests/rules.mjs",
     "build:words": "node scripts/build-wordlist.mjs"

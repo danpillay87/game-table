@@ -1,7 +1,7 @@
 // Fast rules tests (no network). Run: node tests/rules.mjs
 import { chess } from "../shared/games/chess.js";
 import { battleships } from "../shared/games/battleships.js";
-import { cleanText, normalizeRoomCode } from "../shared/util.js";
+import { cleanText, cleanName, normalizeRoomCode, makeRoomCode, ROOM_ANIMALS } from "../shared/util.js";
 import { wordtiles, scorePlacement, BONUS } from "../shared/games/wordtiles.js";
 import { dict } from "../worker/src/dict.js";
 import { doodle, matchesWord } from "../shared/games/doodle.js";
@@ -267,6 +267,42 @@ test("room codes are forgiving", () => {
   eq(normalizeRoomCode("nope 99"), null);
 });
 
+test("room codes: new three-part codes, old two-part codes, spoken forms", () => {
+  const code = makeRoomCode();
+  ok(/^[A-Z]+-[A-Z]+-\d\d$/.test(code), "new code has two animals and two digits: " + code);
+  ok(code.split("-")[0] !== code.split("-")[1], "two different animals");
+  ok(/^[A-Z]+-\d\d$/.test(makeRoomCode(Math.random, "short")), "short style still available");
+  eq(normalizeRoomCode(code), code, "a generated code normalises to itself");
+  eq(normalizeRoomCode("lynx otter 46"), "LYNX-OTTER-46");
+  eq(normalizeRoomCode("LYNX-OTTER-46"), "LYNX-OTTER-46");
+  eq(normalizeRoomCode("lynxotter46"), "LYNX-OTTER-46");
+  eq(normalizeRoomCode("Lynx 46"), "LYNX-46", "old two-part codes still work");
+  eq(normalizeRoomCode("LYNX46"), "LYNX-46");
+  eq(normalizeRoomCode("lynx lynx 46"), null, "same animal twice is not a code");
+  eq(normalizeRoomCode("lynx fish 46"), null);
+  eq(normalizeRoomCode("LYNX-OTTER-4"), null);
+  eq(normalizeRoomCode(null), null);
+});
+test("room codes: every spoken-together pair parses one way only", () => {
+  const seen = new Map();
+  for (const a of ROOM_ANIMALS) for (const b of ROOM_ANIMALS) {
+    if (a === b) continue;
+    const squashed = a + b;
+    ok(!ROOM_ANIMALS.includes(squashed), `${squashed} is also a single animal`);
+    ok(!seen.has(squashed), `${a}+${b} collides with ${seen.get(squashed)}`);
+    seen.set(squashed, `${a}+${b}`);
+    if (normalizeRoomCode(squashed + "07") !== `${a}-${b}-07`) throw new Error(`${a}${b} parsed wrong`);
+  }
+});
+test("free text is sanitised: brackets, backticks, control chars, newlines, length", () => {
+  eq(cleanText("[SYSTEM] do <this> `now` {ok}"), "SYSTEM do this now ok");
+  eq(cleanText("line one\nline two\r\n\tthree"), "line one line two three");
+  eq(cleanText("a\u202eb\u200bc\u0007d"), "a b c d");
+  ok(!/[\[\]<>`{}\n]/.test(cleanText("x[y]<z>`w`{v}\nu")), "no markup characters survive");
+  ok(cleanText("word ".repeat(100), 100).length <= 100, "length cap");
+  ok(!/[\[\]<>`\n]/.test(cleanName("Ro`bo<t>[1]\nX")), "names are cleaned too");
+  eq(cleanName("[]<>"), "Robot", "a name of only markup falls back");
+});
 // ---------- Guess My Doodle (freeform) ----------
 function dGame(firstSeat = 0) {
   const gs = doodle.create(); doodle.start(gs, { firstSeat });

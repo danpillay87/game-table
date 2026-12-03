@@ -6,6 +6,8 @@ import { renderPNG } from "./png.js";
 import { COLORS as DOODLE_COLORS } from "../../shared/games/doodle.js";
 import { VALUES as TILE_VALUES } from "../../shared/games/wordtiles.js";
 import { HUMAN_PLAYERS, AGENT_COLORS, cleanText, cleanName, makeToken, SAY_MAX } from "../../shared/util.js";
+import { claimsReservation, GENERIC_NO_SEAT, logEvent } from "./security.js";
+import { INVITE_TTL_MS } from "./lobby.js";
 
 const IDLE_MS = 2 * 60 * 60 * 1000; // rooms vanish after 2 hours without activity
 const MAX_AGE_MS = 24 * 60 * 60 * 1000; // and always within a day
@@ -75,12 +77,54 @@ export class Room extends DurableObject {
     return { ok: true };
   }
 
-  async join({ kind, name, icon, color, token }) {
+  // The invite lifetime, which is also how long an invited robot's seat is held for it.
+  get reserveMs() { return Number(this.env.INVITE_TTL_MS) || INVITE_TTL_MS; }
+
+  // Live reservation, or null. Drops an expired one.
+  activeReservation() {
+    const r = this.data?.reservation;
+    if (!r) return null;
+    const robots = Object.fromEntries(Object.entries(r.robots || {}).filter(([, until]) => until > Date.now()));
+    if (!Object.keys(robots).length) { delete this.data.reservation; return null; }
+    r.robots = robots;
+    return r;
+  }
+
+  // Called by invite_robot AFTER it has been given a seat token: only a HUMAN already sitting here may
+  // invite, and the empty seat is then held for the invited robot(s) for the invite lifetime.
+  // Every refusal about who the caller is returns the same generic text (no room-code probing).
+  async reserve(token, robot) {
+    if (!this.data) return { ok: false, denied: true, error: GENERIC_NO_SEAT };
+    const seat = this.seatOf(token);
+    if (seat === null || this.data.seats[seat].kind !== "human") return { ok: false, denied: true, error: GENERIC_NO_SEAT };
+    const free = this.data.seats.findIndex((s) => s === null);
+    if (free === -1) return { ok: false, error: "This table is already full, so there is no seat to hold for a robot." };
+    const cur = this.activeReservation();
+    const res = cur && cur.seat === free ? cur : (this.data.reservation = { seat: free, robots: {} });
+    res.robots[robot] = Date.now() + this.reserveMs;
+    await this.save();
+    return { ok: true, expires_in_s: Math.round(this.reserveMs / 1000) };
+  }
+
+  async join({ kind, name, icon, color, token, robot_key }) {
     if (!this.data) return { error: "No room with that code. Rooms expire after 2 hours of quiet." };
     const existing = this.seatOf(token);
     if (existing !== null) return { ok: true, token, seat: existing, state: this.viewFor(existing) };
     const seat = this.data.seats.findIndex((s) => s === null);
     if (seat === -1) return { error: "This room is full. Ask for a new room code." };
+    // An invited robot's seat is held for it. Anyone else is turned away until the invite runs out.
+    const hold = this.activeReservation();
+    if (hold && hold.seat === seat) {
+      let claimed = false;
+      for (const robot of Object.keys(hold.robots)) {
+        if (await claimsReservation(this.env, robot, { kind, name, robot_key })) { claimed = true; break; }
+      }
+      if (!claimed) {
+        logEvent("join_reserved_refused", { kind });
+        return { error: "That seat is reserved for a robot friend who was invited. Try again in a few minutes, or ask for a new room." };
+      }
+      delete this.data.reservation;
+    }
     let player;
     if (kind === "human") {
       const preset = HUMAN_PLAYERS.find((p) => p.name === name) || HUMAN_PLAYERS[seat % HUMAN_PLAYERS.length];
@@ -223,6 +267,7 @@ export class Room extends DurableObject {
     if (!this.data) return { error: "No room with that code." };
     if (this.data.game !== "doodle") return { error: "get_drawing is for Guess My Doodle." };
     const seat = this.seatOf(token);
+    if (seat === null) return { error: "You're not seated in this room." };
     this.touchAgent(seat);
     const gs = this.data.gs;
     const strokes = gs.strokes || [];
@@ -422,7 +467,28 @@ export class Room extends DurableObject {
     return set;
   }
 
+  // What someone WITHOUT a valid seat token may see: that the room exists and roughly what it is.
+  // No names, no board, no speech, no moves.
+  publicView() {
+    const d = this.data;
+    const full = d.seats.every(Boolean);
+    const over = this.game.isOver(d.gs);
+    return {
+      room: d.code,
+      game: d.game,
+      game_title: this.game.title,
+      status: over ? "finished" : full ? "playing" : "waiting_for_players",
+      you: null,
+      your_turn: false,
+      legal_moves: [],
+      players: [],
+      open_seats: d.seats.filter((s) => !s).length,
+      summary: "Join this room (join_room) to see the board.",
+    };
+  }
+
   viewFor(seat) {
+    if (seat === null) return this.publicView();
     const d = this.data;
     const g = this.game;
     const names = d.seats.map((s) => s?.name);
