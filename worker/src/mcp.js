@@ -105,7 +105,7 @@ export const TOOLS = [
   },
   {
     name: "make_move",
-    description: 'Make your move. Battleships: "random" or a placement, then a cell like "B7". Chess: "e4", "Nf3" or "e2e4". Word Tiles: "CAT at F5 across", "swap QX" or "pass". Guess My Doodle: {"choose":"cat"}, {"shapes":[...],"done":true}, {"guess":"cat"}.',
+    description: 'Make your move. Battleships: "random" or a placement, then a cell like "B7". Chess: "e4", "Nf3" or "e2e4". Word Tiles: "CAT at F5 across", "swap QX" or "pass". Guess My Doodle (freeform): {"guess":"any words"} (or plain text), the drawer says {"accept":true}, optional {"word":"cat"}, {"next":"pass"} passes the pen. Animal, Vegetable or Mineral: thinker {"secret":"a giraffe"}, {"category":"animal"}, {"answer":"yes|no|sometimes|dont_know"}, {"verdict":"right|wrong"}; asker {"ask":"Is it big?"}, {"guess":"a giraffe"}; either {"next":true}. See get_rules for every move.',
     inputSchema: {
       type: "object",
       properties: {

@@ -112,8 +112,8 @@ export class Room extends DurableObject {
     if (this.game.isOver(d.gs)) {
       const w = d.gs.winner;
       parts.push(w === null || w === undefined ? "Game over: it's a draw." : w === seat ? "Game over: you won!" : `Game over: ${d.seats[w]?.name || "your friend"} won.`);
-    } else if (this.game.needsAction(d.gs, seat)) parts.push("Your turn.");
-    else parts.push(`Waiting for ${opp?.name || "a friend"} to move.`);
+    } else if (this.game.needsAction(d.gs, seat)) parts.push(this.game.turnPrompt?.(d.gs, seat, true) || "Your turn.");
+    else parts.push(this.game.turnPrompt?.(d.gs, seat, false) || `Waiting for ${opp?.name || "a friend"} to move.`);
     return parts.map((p) => (/[.!?]$/.test(p) ? p : p + ".")).join(" ");
   }
 
@@ -231,7 +231,6 @@ export class Room extends DurableObject {
       ok: true, round: gs.roundNo, phase: gs.phase, strokes, png,
       you_are: seat === null ? null : seat === gs.drawer ? "drawer" : "guesser",
       word_length: seat !== gs.drawer && gs.word ? gs.word.replace(/ /g, "").length : undefined,
-      tries_left: gs.phase === "draw" ? gs.triesLeft : undefined,
     };
   }
 

@@ -1,0 +1,54 @@
+/* ---------- Animal, Vegetable or Mineral ---------- */
+.art.avm { background: linear-gradient(180deg, #e9f7e4, #cdeac6); }
+.game-avm .stage { gap: 14px; }
+.avmcard { width: min(100%, 680px); padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 12px; }
+.avm-head { display: flex; flex-direction: column; gap: 8px; }
+.qcount { font-size: 22px; }
+.qbar { height: 14px; border-radius: 999px; background: #efe6f0; overflow: hidden; }
+.qbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--mint), var(--sky), var(--lilac)); border-radius: 999px; transition: width 0.4s var(--ease-out); }
+.avm-chips { display: flex; gap: 8px; flex-wrap: wrap; min-height: 6px; }
+.avm-chips .chip { background: #fff; border-radius: 999px; padding: 5px 14px; font-size: 17px; box-shadow: var(--shadow-soft); }
+.avm-chips .chip.secret { background: #fff1d6; }
+.avm-chips .chip.cat { background: #e4f5ea; }
+.avm-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: min(34vh, 300px); overflow-y: auto; }
+.avm-log li { display: grid; grid-template-columns: 34px 1fr auto; gap: 8px; align-items: center; background: #f6f0f6; border-radius: 14px; padding: 7px 12px; font-size: 18px; }
+.avm-log li.none { display: block; background: none; color: #b0a7bf; text-align: center; }
+.avm-log .n { font-weight: 600; color: var(--ink-soft); text-align: center; }
+.avm-log .qt { overflow-wrap: anywhere; }
+.avm-log .ans { font-weight: 600; border-radius: 999px; padding: 3px 12px; background: #fff; white-space: nowrap; }
+.a-yes, .ans.a-yes { background: #c9f0dc; color: #1f6b47; }
+.a-no, .ans.a-no { background: #ffd9d2; color: #9a3a2b; }
+.a-some, .ans.a-some { background: #fff1d6; color: #8a6414; }
+.a-dk, .ans.a-dk { background: #e6defa; color: #5a45a0; }
+.ans.a-cat { background: #e4f5ea; color: #1f6b47; }
+.avm-controls { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.avm-label { margin: 0; font-size: 18px; color: var(--ink-soft); text-align: center; }
+.avm-q { margin: 0; font-size: 26px; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.avm-wait { text-align: center; font-size: 20px; color: var(--ink-soft); padding: 10px 0; }
+.avm-wait .dots i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-soft); margin: 0 2px; animation: dots 1.2s infinite; }
+.avm-wait .dots i:nth-child(2) { animation-delay: 0.15s; } .avm-wait .dots i:nth-child(3) { animation-delay: 0.3s; }
+.avm-form { display: flex; flex-direction: column; gap: 8px; }
+.avm-form.final { border-top: 2px dashed #eadff0; padding-top: 10px; }
+.avm-form .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.avm-in { font: inherit; font-size: 21px; padding: 11px 16px; border-radius: 16px; border: 3px solid #e4dbe9; background: #fff; color: var(--ink); min-width: 0; flex: 1 1 220px; }
+.avm-in:focus { outline: none; border-color: var(--lilac); }
+.starters { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.starters .chip { border: 0; background: #fff; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 16px; cursor: pointer; box-shadow: var(--shadow-soft); }
+.bigbtns { display: grid; gap: 10px; }
+.bigbtns.four { grid-template-columns: repeat(4, 1fr); }
+.bigbtns.two { grid-template-columns: repeat(2, 1fr); }
+.bigbtn { border: 0; border-radius: 22px; background: var(--cream); box-shadow: 0 6px 0 #e4dbe9, 0 14px 22px -14px rgba(73, 52, 110, 0.45); min-height: 112px; padding: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font: inherit; font-size: 20px; color: var(--ink); cursor: pointer; transition: transform 0.2s var(--ease-spring); }
+.bigbtn .em { font-size: 40px; line-height: 1; }
+.bigbtn small { font-size: 14px; color: var(--ink-soft); font-weight: 400; }
+.bigbtn:active { transform: translateY(4px); }
+.bigbtn.a-yes { background: #c9f0dc; box-shadow: 0 6px 0 #9bd9b9; }
+.bigbtn.a-no { background: #ffd9d2; box-shadow: 0 6px 0 #f0b3a8; }
+.bigbtn.a-some { background: #fff1d6; box-shadow: 0 6px 0 #ecd08f; }
+.bigbtn.a-dk { background: #e6defa; box-shadow: 0 6px 0 #c9bbef; }
+@media (max-width: 620px) {
+  .avmcard { padding: 12px 12px 16px; }
+  .bigbtns.four { grid-template-columns: repeat(2, 1fr); }
+  .bigbtn { min-height: 92px; font-size: 18px; }
+  .avm-log li { font-size: 16px; }
+  .avm-q { font-size: 22px; }
+}

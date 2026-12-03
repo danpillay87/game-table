@@ -4,6 +4,8 @@ import { battleships } from "../shared/games/battleships.js";
 import { cleanText, normalizeRoomCode } from "../shared/util.js";
 import { wordtiles, scorePlacement, BONUS } from "../shared/games/wordtiles.js";
 import { dict } from "../worker/src/dict.js";
+import { doodle, matchesWord } from "../shared/games/doodle.js";
+import { avm } from "../shared/games/avm.js";
 
 let passed = 0;
 const fails = [];
@@ -263,6 +265,181 @@ test("room codes are forgiving", () => {
   eq(normalizeRoomCode("otter 37"), "OTTER-37");
   eq(normalizeRoomCode("Otter-37"), "OTTER-37");
   eq(normalizeRoomCode("nope 99"), null);
+});
+
+// ---------- Guess My Doodle (freeform) ----------
+function dGame(firstSeat = 0) {
+  const gs = doodle.create(); doodle.start(gs, { firstSeat });
+  return gs;
+}
+const dctx = { rng: Math.random, kinds: ["human", "agent"], names: ["Kid", "Bot"] };
+const dmove = (gs, seat, m) => doodle.applyMove(gs, seat, m, dctx);
+const dview = (gs, seat) => doodle.view(gs, seat, dctx);
+const circle = { shapes: [{ shape: "circle", x: 50, y: 50, r: 20 }] };
+
+test("doodle: no word is needed, any free-text guess is accepted, the drawer says yes", () => {
+  const gs = dGame();
+  eq(gs.phase, "draw");
+  ok(!dmove(gs, 0, circle).error, "draws with no word");
+  const g = dmove(gs, 1, { guess: "a sleepy purple dragon" });
+  ok(g.ok && !g.event.right, "free guess is not auto-judged without a word");
+  ok(dmove(gs, 1, "maybe a moon?").ok, "plain text is a guess too");
+  eq(dview(gs, 0).board.guesses.map((x) => x.text), ["a sleepy purple dragon", "maybe a moon"]);
+  eq(dview(gs, 1).board.guesses[0].by, "you");
+  ok(dmove(gs, 1, { accept: true }).error, "the guesser can't accept");
+  ok(dmove(gs, 0, { accept: 1 }).ok, "drawer accepts guess 1");
+  eq(gs.phase, "roundover"); eq(gs.scores, [1, 2]);
+  eq(dview(gs, 1).board.last_round.answer, "a sleepy purple dragon");
+});
+test("doodle: forgiving matching for a secret word (case, plurals, spaces, typos)", () => {
+  ok(matchesWord("CAT", "cat") && matchesWord("Is it a cat?", "cat") && matchesWord("cats", "cat"));
+  ok(matchesWord("icecream", "ice cream") && matchesWord("Ice-Cream", "ice cream") && matchesWord("ice cream cones", "ice cream cone"));
+  ok(matchesWord("elephnt", "elephant") && matchesWord("elefhant", "elephant") && matchesWord("rocekt", "rocket"));
+  ok(matchesWord("puppys", "puppy") && matchesWord("butterflies", "butterfly"));
+  ok(!matchesWord("dog", "cat") && !matchesWord("cap", "cat") && !matchesWord("house", "horse") && !matchesWord("", "cat"));
+});
+test("doodle: a secret word auto-judges, stays hidden from the guesser, and can be removed", () => {
+  const gs = dGame();
+  ok(dmove(gs, 1, { word: "cat" }).error, "only the drawer sets a word");
+  ok(dmove(gs, 0, { word: "Giant Squid" }).ok, "typed secret word");
+  eq(dview(gs, 1).board.word, null); eq(dview(gs, 1).board.word_length, 10); eq(dview(gs, 0).board.word, "giant squid");
+  ok(!JSON.stringify(dview(gs, 1)).includes("giant squid"), "secret never reaches the guesser");
+  ok(dmove(gs, 0, { nosecret: true }).ok && dview(gs, 0).board.word === null, "word can be dropped");
+  ok(dmove(gs, 0, { random: true }).ok && dview(gs, 0).board.word, "random pick");
+  gs.word = "cat"; dmove(gs, 0, circle);
+  ok(!dmove(gs, 1, { guess: "dog" }).event.right);
+  ok(dmove(gs, 0, { word: "dog" }).error, "no changing the word after guesses");
+  const r = dmove(gs, 1, { guess: "Is it a Cat?" });
+  ok(r.event.right && gs.phase === "roundover", "forgiving right guess ends the round");
+  ok(dmove(gs, 0, { choose: "x" }).error);
+});
+test("doodle: pass the pen swaps the drawer, again keeps it; end finishes; old moves still work", () => {
+  const gs = dGame();
+  dmove(gs, 0, circle); dmove(gs, 1, "a sun");
+  ok(dmove(gs, 0, { next: "pass" }).error, "next only after a round");
+  dmove(gs, 0, { accept: true });
+  ok(dmove(gs, 1, { next: "pass" }).ok);
+  eq(gs.drawer, 1); eq(gs.phase, "draw"); eq(gs.guesses, []); eq(gs.strokes, []);
+  dmove(gs, 1, circle); dmove(gs, 0, { guess: "moon" }); dmove(gs, 1, { accept: true });
+  ok(dmove(gs, 0, { next: "again" }).ok); eq(gs.drawer, 1);
+  ok(dmove(gs, 1, { choose: "cat" }).ok && gs.word === "cat", "old choose still sets a word");
+  ok(dmove(gs, 0, { end: true }).ok); eq(gs.phase, "finished");
+  ok(doodle.isOver(gs));
+});
+test("doodle: guess text is filtered and capped; robots can't guess an empty canvas", () => {
+  const gs = dGame();
+  ok(dmove(gs, 1, { guess: "cat" }).error, "nothing drawn yet");
+  dmove(gs, 0, circle);
+  ok(dmove(gs, 1, { guess: "you sh1t" }).error, "rude guess blocked");
+  ok(dmove(gs, 1, { guess: "x".repeat(300) }).ok && gs.guesses[0].text.length <= 40);
+  ok(dmove(gs, 0, "reveal").ok, "drawer can end the round");
+});
+test("doodle: whose turn it is (so wait_for_turn doesn't spin)", () => {
+  const gs = dGame();
+  ok(doodle.needsAction(gs, 0) && !doodle.needsAction(gs, 1), "drawer first");
+  dmove(gs, 0, circle); dmove(gs, 0, { done: true });
+  ok(!doodle.needsAction(gs, 0) && doodle.needsAction(gs, 1), "guesser's turn once there is a drawing");
+  dmove(gs, 1, "a ball");
+  ok(doodle.needsAction(gs, 0) && !doodle.needsAction(gs, 1), "drawer reviews the guess, guesser waits");
+});
+test("doodle: Pebble plays a whole freeform round either way", () => {
+  for (const drawerSeat of [0, 1]) {
+    const gs = dGame(drawerSeat);
+    for (let i = 0; i < 12 && gs.phase === "draw"; i++) {
+      const s = [0, 1].find((x) => doodle.needsAction(gs, x) && (!doodle.botReady || doodle.botReady(gs, x)));
+      if (s === undefined) { if (gs.word) break; dmove(gs, gs.drawer === 0 ? 1 : 0, { guess: "z" }); break; }
+      const r = dmove(gs, s, doodle.botMove(gs, s, Math.random));
+      ok(!r.error, r.error);
+    }
+    ok(gs.strokes.length > 0 && gs.word, "Pebble chose a word and drew");
+  }
+});
+
+// ---------- Animal, Vegetable or Mineral ----------
+const actx = { rng: Math.random, kinds: ["human", "agent"], names: ["Kid", "Bot"] };
+function aGame(first = 0) { const gs = avm.create(); avm.start(gs, { firstSeat: first }); return gs; }
+const amove = (gs, seat, m) => avm.applyMove(gs, seat, m, actx);
+const aview = (gs, seat) => avm.view(gs, seat, actx);
+
+test("avm: the secret never reaches the asker, in any view", () => {
+  const gs = aGame();
+  eq(gs.phase, "think");
+  ok(amove(gs, 1, { secret: "x y" }).error, "asker can't set the secret");
+  ok(amove(gs, 0, { secret: "Purple Zebra" }).ok);
+  for (const seat of [1, null]) {
+    const v = JSON.stringify(aview(gs, seat));
+    ok(!/purple zebra/i.test(v), "no leak for seat " + seat);
+  }
+  ok(/Purple Zebra/.test(JSON.stringify(aview(gs, 0))), "thinker sees their own secret");
+  eq(aview(gs, 1).board.secret_set, true);
+  ok(!/purple zebra/i.test(JSON.stringify(gs.last)), "not in last move");
+});
+test("avm: the first question is the category, then yes/no/sometimes/dont know, counter to 20", () => {
+  const gs = aGame();
+  ok(amove(gs, 1, { ask: "Is it big?" }).error, "can't ask before the category");
+  amove(gs, 0, { secret: "a giraffe" });
+  eq(gs.phase, "category"); ok(aview(gs, 0).board.category_options.length === 4);
+  ok(amove(gs, 0, { category: "banana" }).error);
+  ok(amove(gs, 0, { category: "Animal" }).ok);
+  eq(gs.phase, "ask"); eq(aview(gs, 1).board.questions_used, 1); eq(aview(gs, 1).board.questions_left, 19); eq(aview(gs, 1).board.category, "animal");
+  ok(amove(gs, 0, { ask: "x?" }).error, "thinker can't ask");
+  const words = ["yes", "No", "sometimes", "I don't know", "dont_know", "maybe", "Nope"];
+  const want = ["yes", "no", "sometimes", "dont_know", "dont_know", "sometimes", "no"];
+  words.forEach((w, i) => {
+    ok(amove(gs, 1, { ask: "Question number " + (i + 2) + "?" }).ok);
+    eq(gs.phase, "answer");
+    ok(amove(gs, 1, { ask: "again" }).error, "wait for the answer");
+    eq(aview(gs, 0).board.pending_question, "Question number " + (i + 2) + "?");
+    ok(amove(gs, 0, { answer: w }).ok);
+    eq(gs.log[gs.log.length - 1].answer, want[i]);
+  });
+  ok(amove(gs, 0, { answer: "yes" }).error, "nothing to answer");
+  eq(aview(gs, 1).board.questions_used, 8);
+  for (let q = 9; q <= 20; q++) { amove(gs, 1, "Is it number " + q + "?"); amove(gs, 0, "yes"); }
+  eq(aview(gs, 1).board.questions_left, 0);
+  ok(amove(gs, 1, { ask: "one more?" }).error, "21st question refused");
+  ok(amove(gs, 1, { guess: "a lion" }).ok, "final guess still allowed");
+  ok(amove(gs, 0, { verdict: "wrong" }).ok);
+  eq(gs.phase, "roundover"); eq(gs.scores, [2, 1]);
+  eq(aview(gs, 1).board.secret, "a giraffe", "revealed at the end");
+});
+test("avm: final guess any time, thinker confirms, wrong carries on, right ends and scores", () => {
+  const gs = aGame();
+  amove(gs, 0, { secret: "a spoon", category: "mineral" });
+  eq(gs.phase, "ask", "category given with the secret skips a step");
+  ok(amove(gs, 1, { guess: "a fork" }).ok); eq(gs.phase, "judge");
+  ok(amove(gs, 1, { verdict: "right" }).error, "asker can't judge");
+  ok(amove(gs, 0, { verdict: "wrong" }).ok); eq(gs.phase, "ask");
+  ok(amove(gs, 1, { guess: "A spoon" }).ok);
+  ok(amove(gs, 0, { verdict: "right" }).ok);
+  eq(gs.phase, "roundover"); eq(gs.scores, [1, 2]);
+  eq(aview(gs, 1).board.log.filter((e) => e.kind === "guess").map((e) => e.right), [false, true]);
+});
+test("avm: swap roles each round, give up, end the game", () => {
+  const gs = aGame();
+  amove(gs, 0, { secret: "a cat", category: "animal" });
+  ok(amove(gs, 0, { giveup: true }).error);
+  ok(amove(gs, 1, { giveup: true }).ok); eq(gs.scores, [2, 1]);
+  ok(amove(gs, 0, { next: true }).ok);
+  eq(gs.thinker, 1); eq(gs.phase, "think"); eq(gs.roundNo, 2); eq(gs.secret, null); eq(gs.log, []);
+  ok(aview(gs, 1).board.you_are === "thinker" && aview(gs, 0).board.you_are === "asker");
+  amove(gs, 1, "a river"); amove(gs, 1, "other");
+  ok(amove(gs, 0, "Can you drink it?").ok);
+  ok(amove(gs, 1, "sometimes").ok);
+  ok(amove(gs, 0, { end: true }).ok); eq(gs.phase, "finished"); ok(avm.isOver(gs));
+});
+test("avm: free text is filtered, plain-text moves work, whose turn it is", () => {
+  const gs = aGame();
+  ok(avm.needsAction(gs, 0) && !avm.needsAction(gs, 1));
+  ok(amove(gs, 0, { secret: "you sh1t" }).error, "rude secret blocked");
+  ok(amove(gs, 0, { random: true }).ok && gs.secret);
+  eq(gs.phase, "ask", "a random idea brings its category with it");
+  ok(!avm.needsAction(gs, 0) && avm.needsAction(gs, 1));
+  ok(amove(gs, 1, { ask: "you sh1t?" }).error, "rude question blocked");
+  amove(gs, 1, "Is it green?");
+  ok(avm.needsAction(gs, 0) && !avm.needsAction(gs, 1));
+  eq(avm.turnPrompt(gs, 0, true), "Your answer.");
+  ok(!avm.noBot === false, "no practice bot for this game");
 });
 
 console.log(`${passed} passed, ${fails.length} failed`);

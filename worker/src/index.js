@@ -11,6 +11,7 @@ function makeApi(env) {
   return {
     async create({ game, kind, name, houseBot }) {
       if (!GAMES[game]) return { error: `Unknown game. Try one of: ${Object.keys(GAMES).join(", ")}.` };
+      if (houseBot && GAMES[game].noBot) return { error: "Pebble can't play this one yet. Invite a robot friend instead!" };
       for (let i = 0; i < 12; i++) {
         const code = makeRoomCode();
         const r = await stub(code).init({ code, game, houseBot: !!houseBot });

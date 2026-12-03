@@ -1,4 +1,5 @@
-// Guess My Doodle UI. The child draws on a canvas or guesses by tapping a picture; never types.
+// Guess My Doodle UI (freeform). The drawer draws anything on the canvas (a secret word is optional);
+// the guesser types any guess; everyone sees the guesses live; the drawer taps "Yes, that's it!"; pass the pen.
 import { Live } from "../net.js";
 import { createTable } from "../table.js";
 import { sfx } from "../sound.js";
@@ -10,17 +11,19 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
   const table = createTable({ app, topMid, h, esc, seat, gameClass: "game-doodle" });
   const { $, banner, overlay } = table;
 
-  const pad = h(`<div class="dpad"><canvas class="dcanvas" aria-label="Drawing canvas"></canvas><div class="dguesses" aria-live="polite"></div></div>`);
+  const pad = h(`<div class="dpad"><canvas class="dcanvas" aria-label="Drawing canvas"></canvas></div>`);
   $(".board-wrap").append(pad);
   $(".stage-extra").innerHTML = `<div class="dtools"></div>`;
-  $(".side-main").innerHTML = `<div class="dscore card"><div class="dround"></div><div class="scores"></div><div class="plays-title">Rounds</div><ol class="dhist"></ol><button class="link-btn give-up">Give up this game</button></div>`;
+  $(".side-main").innerHTML = `<div class="dscore card"><div class="dround"></div><div class="scores"></div>
+    <div class="plays-title">Guesses</div><ol class="dguess-list" aria-live="polite"></ol>
+    <div class="plays-title">Rounds</div><ol class="dhist"></ol><button class="link-btn give-up">Finish game</button></div>`;
   const canvas = pad.querySelector("canvas");
   const g = canvas.getContext("2d");
 
   let state = null, prev = null, color = "ink", thick = false;
   let drawn = [];        // strokes from the server
   let pending = [];      // our strokes sent but not yet confirmed
-  let live = null, cur = null, anim = null, revealTimer = null;
+  let live = null, cur = null, anim = null;
 
   // ---------- canvas ----------
   let size = 0, dpr = 1;
@@ -76,7 +79,7 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
   const toXY = (e) => { const r = canvas.getBoundingClientRect(); return [Math.round(((e.clientX - r.left) / r.width) * 1000) / 10, Math.round(((e.clientY - r.top) / r.height) * 1000) / 10]; };
 
   canvas.addEventListener("pointerdown", (e) => {
-    if (!canDraw()) { if (state?.phase === "draw" && !amDrawer()) toast("Watch the drawing and tap a picture to guess!"); return; }
+    if (!canDraw()) { if (state?.phase === "draw" && !amDrawer()) toast("Watch the drawing, then type your guess!"); return; }
     canvas.setPointerCapture(e.pointerId);
     cur = { c: color, w: thick ? 2 : 1, p: [toXY(e)] };
     paint();
@@ -106,70 +109,116 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
   canvas.addEventListener("pointerup", endStroke);
   canvas.addEventListener("pointercancel", endStroke);
 
-  // ---------- tools / choices ----------
+  // ---------- tools ----------
+  const send = (move) => live.send({ type: "move", move });
   function renderTools(st) {
     const tools = $(".dtools");
     const b = st.board;
-    if (st.status !== "playing" || st.phase === "choose") { tools.innerHTML = ""; tools.dataset.mode = ""; return; }
+    if (st.status !== "playing" || st.phase !== "draw") { tools.innerHTML = ""; tools.dataset.mode = ""; return; }
     if (amDrawer()) {
-      if (tools.dataset.mode !== "draw") {
-        tools.dataset.mode = "draw";
+      const mode = "draw:" + b.round;
+      if (tools.dataset.mode !== mode) {
+        tools.dataset.mode = mode;
         tools.innerHTML = `<div class="crayons">${Object.entries(COLORS).map(([k, v]) => `<button class="crayon" data-c="${k}" style="--c:${v}" aria-label="${k}"></button>`).join("")}
           <button class="crayon thick" data-thick aria-label="thick line"><span></span></button></div>
           <div class="dbtns"><button class="btn soft small" data-a="undo">↩ Undo</button><button class="btn soft small" data-a="clear">🧽 Clear</button>
-          <button class="btn mint small" data-a="done">I'm done!</button><button class="link-btn" data-a="reveal">Show the answer</button></div>`;
+          <button class="btn mint small" data-a="done">I'm done!</button></div>
+          <div class="yesrow"></div>
+          <div class="wordrow"></div>`;
       }
       tools.querySelectorAll(".crayon[data-c]").forEach((x) => x.classList.toggle("on", x.dataset.c === color));
       tools.querySelector("[data-thick]").classList.toggle("on", thick);
       tools.querySelector('[data-a="done"]').disabled = b.done_drawing || !(drawn.length + pending.length);
       tools.querySelector('[data-a="done"]').textContent = b.done_drawing ? "Guessing time!" : "I'm done!";
-    } else {
-      const key = "guess:" + st.round + ":" + b.round + ":" + (b.choices || []).map((c) => c.word).join(",");
-      if (tools.dataset.mode !== key) {
-        tools.dataset.mode = key;
-        tools.innerHTML = b.choices
-          ? `<div class="choices4">${b.choices.map((c) => `<button class="pick" data-w="${esc(c.word)}"><span class="em">${c.emoji}</span><span>${esc(c.word)}</span></button>`).join("")}</div><div class="tries"></div>`
-          : `<div class="tries"></div>`;
+      const last = b.guesses.at(-1);
+      const yes = tools.querySelector(".yesrow");
+      const yk = last ? `${b.guesses.length}:${last.text}` : "";
+      if (yes.dataset.k !== yk) {
+        yes.dataset.k = yk;
+        yes.innerHTML = last ? `<button class="btn yes-btn" data-a="accept">✅ Yes, that's it! <span class="yes-what">${esc(last.text)}</span></button>` : "";
       }
-      const wrong = new Set(b.guesses.filter((x) => x.by === "you" && !x.right).map((x) => x.text));
-      tools.querySelectorAll(".pick").forEach((x) => { x.disabled = !st.your_turn || wrong.has(x.dataset.w); x.classList.toggle("wrong", wrong.has(x.dataset.w)); });
-      tools.querySelector(".tries").textContent = b.choices ? (drawn.length ? `${b.tries_left} guess${b.tries_left === 1 ? "" : "es"} left` : "Wait for the drawing to start…") : "";
+      // optional secret word
+      const wr = tools.querySelector(".wordrow");
+      const wk = b.has_word ? `set:${b.word}` : b.guesses.length ? "locked" : "open";
+      if (wr.dataset.k !== wk) {
+        wr.dataset.k = wk;
+        if (b.has_word) wr.innerHTML = `<div class="wordset">🤫 Secret word: <b>${esc(b.word)}</b> <span class="muted">(your friend can't see it)</span>${b.guesses.length ? "" : ` <button class="link-btn" data-a="noword">Don't use a word</button>`}</div>`;
+        else if (b.guesses.length) wr.innerHTML = "";
+        else wr.innerHTML = `<details class="wordopt"><summary>Want a secret word? (optional)</summary>
+            <div class="wordform"><input class="wordin" maxlength="24" placeholder="Type a secret word" aria-label="Secret word" autocomplete="off" spellcheck="false">
+            <button class="btn soft small" data-a="setword">Set</button><button class="btn soft small" data-a="randword">🎲 Pick one for me</button></div>
+            <p class="muted">Or just draw anything and say "Yes, that's it!" when they get it.</p></details>`;
+      }
+    } else {
+      const mode = "guess:" + b.round;
+      if (tools.dataset.mode !== mode) {
+        tools.dataset.mode = mode;
+        tools.innerHTML = `<form class="guessform"><input class="guessin" maxlength="40" placeholder="Type your guess…" aria-label="Your guess" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+          <button class="btn mint" type="submit">Guess!</button></form><div class="tries"></div>`;
+        tools.querySelector(".guessform").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const inp = tools.querySelector(".guessin");
+          const v = inp.value.trim();
+          if (!v) return;
+          sfx.tap(); send({ guess: v }); inp.value = "";
+        });
+      }
+      const empty = !(drawn.length);
+      const inp = tools.querySelector(".guessin");
+      const bt = tools.querySelector(".guessform .btn");
+      inp.disabled = empty; bt.disabled = empty;
+      inp.placeholder = empty ? "Wait for the drawing to start…" : "Type your guess…";
+      tools.querySelector(".tries").textContent = b.word_length ? `It's a secret word with ${b.word_length} letters.` : "";
     }
   }
   $(".dtools").addEventListener("click", (e) => {
     const c = e.target.closest(".crayon[data-c]");
     if (c) { color = c.dataset.c; sfx.tap(); return renderTools(state); }
     if (e.target.closest("[data-thick]")) { thick = !thick; sfx.tap(); return renderTools(state); }
-    const pk = e.target.closest(".pick");
-    if (pk) { sfx.tap(); live.send({ type: "move", move: { guess: pk.dataset.w } }); pk.disabled = true; return; }
     const a = e.target.closest("[data-a]")?.dataset.a;
-    if (a === "undo") { sfx.tap(); pending = []; live.send({ type: "move", move: { undo: true } }); }
-    else if (a === "clear") { sfx.tap(); pending = []; live.send({ type: "move", move: { clear: true } }); }
-    else if (a === "done") { sfx.pop(); live.send({ type: "move", move: { done: true } }); }
-    else if (a === "reveal") { live.send({ type: "move", move: "reveal" }); }
+    if (a === "undo") { sfx.tap(); pending = []; send({ undo: true }); }
+    else if (a === "clear") { sfx.tap(); pending = []; send({ clear: true }); }
+    else if (a === "done") { sfx.pop(); send({ done: true }); }
+    else if (a === "accept") { sfx.pop(); send({ accept: true }); }
+    else if (a === "setword") { const v = $(".wordin").value.trim(); if (v) { sfx.tap(); send({ word: v }); } else toast("Type a word first, or pick one for me!"); }
+    else if (a === "randword") { sfx.tap(); send({ random: true }); }
+    else if (a === "noword") { sfx.tap(); send({ nosecret: true }); }
   });
 
   function renderSide(st) {
     const b = st.board;
     const opp = st.players[1 - seat];
-    $(".dround").textContent = st.status === "playing" ? `Round ${b.round} of ${b.rounds}` : st.status === "finished" ? "All rounds done!" : "";
+    $(".dround").textContent = st.status === "playing" ? `Round ${b.round}` : st.status === "finished" ? "All done!" : "";
     $(".scores").innerHTML = `<div class="sc me"><span>You</span><b>${b.scores[seat] ?? 0}</b></div><div class="sc"><span>${esc(opp?.name || "Friend")}</span><b>${b.scores[1 - seat] ?? 0}</b></div>`;
-    $(".dhist").innerHTML = b.history.slice(-6).reverse().map((r) => `<li><span class="who">${r.drawer === seat ? "You drew" : `${esc(opp?.name || "Friend")} drew`}</span> <b>${esc(r.word)}</b> ${r.guessed ? "✓" : "✗"}</li>`).join("") || `<li class="none">No rounds yet</li>`;
+    $(".dhist").innerHTML = b.history.slice(-6).reverse().map((r) => `<li><span class="who">${r.drawer === seat ? "You drew" : `${esc(opp?.name || "Friend")} drew`}</span> <b>${esc(r.word || r.answer || "a doodle")}</b> ${r.guessed ? "✓" : "–"}</li>`).join("") || `<li class="none">No rounds yet</li>`;
     $(".give-up").hidden = st.status !== "playing";
-    const gl = pad.querySelector(".dguesses");
-    gl.innerHTML = b.guesses.filter((x) => x.by === "opponent").map((x) => `<span class="gchip ${x.right ? "right" : ""}">${esc(x.text)}?</span>`).join("");
+    const list = $(".dguess-list");
+    const inRound = st.phase === "draw";
+    list.innerHTML = b.guesses.length
+      ? b.guesses.map((x) => `<li class="${x.right ? "right" : ""}"><span class="gtext"><span class="gwho">${x.by === "you" ? "You" : esc(opp?.name || "Friend")}:</span> ${esc(x.text)}</span>${amDrawer() && inRound && !x.right ? `<button class="mini-yes" data-n="${x.n}" title="That's it!">✅</button>` : x.right ? "✅" : ""}</li>`).join("")
+      : `<li class="none">${st.phase === "draw" ? "No guesses yet" : "—"}</li>`;
+    list.scrollTop = list.scrollHeight;
   }
+  $(".dguess-list").addEventListener("click", (e) => {
+    const bt = e.target.closest(".mini-yes");
+    if (bt) { sfx.pop(); send({ accept: Number(bt.dataset.n) }); }
+  });
 
-  function reveal(lr, st) {
+  function roundOver(lr, st) {
     const opp = st.players[1 - seat];
-    const drewIt = lr.drawer === seat ? "You" : opp?.name || "Your friend";
-    const guesser = lr.drawer === seat ? opp?.name || "Your friend" : "You";
-    const msg = lr.guessed ? `${guesser} guessed it! ${guesser === "You" ? "+2 for you" : `+2 for ${guesser}`}, +1 for ${drewIt === "You" ? "you" : drewIt}.` : lr.how === "revealed" ? `${drewIt} showed the answer.` : "Nobody guessed it this time.";
-    const o = overlay(`<div class="card reveal"><div class="big-emoji">${lr.emoji || "🎨"}</div><h2>It was ${/^[aeiou]/.test(lr.word) ? "an" : "a"} ${esc(lr.word)}!</h2><p>${esc(msg)}</p><button class="btn" data-a="ok">Next round</button></div>`, "reveal-o");
-    o.querySelector('[data-a="ok"]').onclick = () => overlay(null);
-    lr.guessed ? (sfx.win(), lr.drawer !== seat && table.confetti()) : sfx.place();
-    clearTimeout(revealTimer);
-    revealTimer = setTimeout(() => { if ($(".reveal-o")) overlay(null); }, 4200);
+    const oppName = opp?.name || "Your friend";
+    const iDrew = lr.drawer === seat;
+    const guesser = iDrew ? oppName : "You";
+    const title = lr.guessed ? `${esc(lr.answer)}! Yes!` : lr.word ? `It was ${/^[aeiou]/.test(lr.word) ? "an" : "a"} ${esc(lr.word)}!` : "Round over";
+    const msg = lr.guessed ? `${guesser} guessed it! +2 for ${guesser === "You" ? "you" : guesser}, +1 for ${iDrew ? "you" : oppName}.` : lr.word ? "Nobody guessed it this time." : "Nice doodle!";
+    const robot = opp?.kind === "agent";
+    const o = overlay(`<div class="card reveal"><div class="big-emoji">${lr.emoji || "🎨"}</div><h2>${title}</h2><p>${esc(msg)}</p>
+      ${robot ? `<p class="muted">Robots can't draw, so you keep the pen.</p><button class="btn" data-a="again">Draw again ✏️</button>` : `<button class="btn" data-a="pass">Pass the pen ✏️</button><button class="btn soft" data-a="again">Draw again</button>`}
+      <button class="link-btn" data-a="end">Finish game</button></div>`, "reveal-o");
+    o.querySelector('[data-a="pass"]')?.addEventListener("click", () => { sfx.tap(); send({ next: "pass" }); });
+    o.querySelector('[data-a="again"]').addEventListener("click", () => { sfx.tap(); send({ next: "again" }); });
+    o.querySelector('[data-a="end"]').addEventListener("click", () => { sfx.tap(); send({ end: true }); });
+    if (lr.guessed) { sfx.win(); if (!iDrew) table.confetti(); } else sfx.place();
   }
 
   function render(st) {
@@ -192,44 +241,42 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
     const opp = st.players[1 - seat];
     const oppName = opp?.name || "your friend";
     const lr = b.last_round;
-    const fresh = prev && lr && JSON.stringify(lr) !== JSON.stringify(prev.board.last_round);
     const lastGuess = b.guesses.at(-1);
-    if (prev && lastGuess && JSON.stringify(b.guesses) !== JSON.stringify(prev.board.guesses) && !lastGuess.right && lastGuess.by === "you") { sfx.lose(); pad.classList.add("nope"); setTimeout(() => pad.classList.remove("nope"), 500); }
+    const newGuess = prev && b.guesses.length > prev.board.guesses.length;
+    if (newGuess && lastGuess.by === "opponent" && !lastGuess.right) sfx.pop();
 
     const done = table.finish(st, {
       onAgain: () => live.send({ type: "rematch" }),
-      wonText: `You scored ${b.scores[seat]} to ${oppName}'s ${b.scores[1 - seat]}. Super drawing!`,
+      wonText: `You scored ${b.scores[seat]} to ${oppName}'s ${b.scores[1 - seat]}. Super doodling!`,
       lostText: `${oppName} scored ${b.scores[1 - seat]} and you scored ${b.scores[seat]}. Great doodles!`,
       drawText: `You both scored ${b.scores[seat]}! What a team.`,
     });
-    if (done) { if (fresh) reveal(lr, st); prev = st; return; }
+    if (done) { prev = st; return; }
     if (st.status === "waiting_for_players") { overlay(table.waitingCard(st)); banner("Waiting for a friend to join", false, true); prev = st; return; }
-    if ($(".overlay:not(.reveal-o):not(.confirm-o)")) overlay(null);
-
-    if (st.phase === "choose") {
-      if (amDrawer()) {
-        banner("Your turn to draw! Pick something", true);
-        if (!$(".choose-o")) {
-          const o = overlay(`<div class="card choose"><h2>What will you draw?</h2><p>${esc(oppName)} will try to guess it.</p>
-            <div class="choose-row">${b.options.map((w) => `<button class="pick big" data-w="${esc(w.word)}"><span class="em">${w.emoji}</span><span>${esc(w.word)}</span></button>`).join("")}</div></div>`, "choose-o");
-          o.querySelectorAll(".pick").forEach((x) => (x.onclick = () => { sfx.pop(); overlay(null); live.send({ type: "move", move: { choose: x.dataset.w } }); }));
-        }
-      } else banner(`${oppName} is picking something to draw`, false, true);
-    } else if (st.phase === "draw") {
-      $(".choose-o") && overlay(null);
-      if (amDrawer()) banner(b.done_drawing ? `${oppName} is guessing… you can add more` : `Draw ${b.word_emoji || ""} ${/^[aeiou]/.test(b.word) ? "an" : "a"} ${b.word}! No letters!`, !b.done_drawing, b.done_drawing);
-      else if (!drawn.length) banner(`${oppName} is drawing…`, false, true);
-      else banner(b.choices ? "What is it? Tap a picture!" : `${oppName} is drawing. What is it?`, true);
+    if (st.phase === "roundover") {
+      if (!$(".reveal-o")) roundOver(lr, st);
+      banner(lr.guessed ? "Got it!" : "Round over", true);
+      prev = st;
+      return;
     }
-    if (fresh) reveal(lr, st);
+    if ($(".overlay:not(.confirm-o)")) overlay(null);
+
+    if (st.phase === "draw") {
+      if (amDrawer()) {
+        if (lastGuess && !lastGuess.right) banner(`${oppName} guessed “${lastGuess.text}”. Is that it?`, true);
+        else if (b.done_drawing) banner(`${oppName} is guessing… you can add more`, false, true);
+        else banner(b.guesses.length ? "Keep drawing!" : "Draw anything you like! Your friend will guess.", true);
+      } else if (!drawn.length) banner(`${oppName} is drawing…`, false, true);
+      else banner("What is it? Type your guess!", true);
+    }
     prev = st;
   }
   const amDrawerFor = (st) => st.board.you_are === "drawer";
 
   $(".give-up").onclick = () => {
-    const o = overlay(`<div class="card"><h2>Give up?</h2><p>Your friend will win this game. You can start a new one straight after.</p>
-      <button class="btn" data-a="yes">Yes, give up</button><button class="btn soft" data-a="no">Keep playing</button></div>`, "confirm-o");
-    o.querySelector('[data-a="yes"]').onclick = () => { live.send({ type: "resign" }); overlay(null); };
+    const o = overlay(`<div class="card"><h2>Finish the game?</h2><p>The scores so far will be the final result. You can start a new game straight after.</p>
+      <button class="btn" data-a="yes">Yes, finish</button><button class="btn soft" data-a="no">Keep playing</button></div>`, "confirm-o");
+    o.querySelector('[data-a="yes"]').onclick = () => { send({ end: true }); overlay(null); };
     o.querySelector('[data-a="no"]').onclick = () => overlay(null);
   };
 
@@ -244,5 +291,5 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
   table.onHush = () => live.send({ type: "hush" });
   render(initial);
   requestAnimationFrame(fit);
-  return { destroy() { live.close(); ro.disconnect(); cancelAnimationFrame(anim); clearTimeout(revealTimer); table.destroy(); } };
+  return { destroy() { live.close(); ro.disconnect(); cancelAnimationFrame(anim); table.destroy(); } };
 }

@@ -11,6 +11,7 @@ const GAME_UIS = {
   chess: () => import("./games/chess.js").then((m) => m.mountChess),
   "word-tiles": () => import("./games/wordtiles.js").then((m) => m.mountWordTiles),
   doodle: () => import("./games/doodle.js").then((m) => m.mountDoodle),
+  avm: () => import("./games/avm.js").then((m) => m.mountAvm),
 };
 window.__gtReady = true; // our scripts loaded: index.html's safety net can stand down
 let current = null; // active game UI (has .destroy)
@@ -74,6 +75,10 @@ const ART = {
     <g class="bob"><circle cx="86" cy="70" r="22" fill="none" stroke="#f2c14e" stroke-width="5"/><path d="M86 38v-8M86 110v-8M54 70h-8M126 70h-8M64 48l-6-6M108 92l6 6M108 48l6-6M64 92l-6 6" stroke="#f2c14e" stroke-width="5" stroke-linecap="round"/></g>
     <path d="M118 100q10-18 22-10t18-12" fill="none" stroke="#9b7fe0" stroke-width="5" stroke-linecap="round"/>
     <g class="bob" style="animation-delay:-1.2s"><rect x="132" y="22" width="14" height="58" rx="4" transform="rotate(32 139 51)" fill="#ff7f6a"/><path d="M152 84l-10 10 2-14z" fill="#3d3553" transform="rotate(0)"/></g></svg>`,
+  avm: `<svg viewBox="0 0 200 150"><g class="bob"><circle cx="52" cy="78" r="28" fill="#ffd9c7"/><circle cx="42" cy="70" r="4" fill="#3d3553"/><circle cx="62" cy="70" r="4" fill="#3d3553"/><path d="M42 86q10 8 20 0" fill="none" stroke="#3d3553" stroke-width="3" stroke-linecap="round"/><circle cx="34" cy="56" r="8" fill="#ffd9c7"/><circle cx="70" cy="56" r="8" fill="#ffd9c7"/></g>
+    <g class="bob" style="animation-delay:-.8s"><path d="M100 98c0-22 14-34 28-34 6 0 8 4 4 8-8 4-6 12-6 26z" fill="#8fdcb5"/><path d="M118 62q4-14 14-18" stroke="#4fc08d" stroke-width="5" fill="none" stroke-linecap="round"/></g>
+    <g class="bob" style="animation-delay:-1.6s"><path d="M148 100l12-24 18 10 4 22z" fill="#b9a4f0"/><path d="M160 76l8 8 10 2" fill="none" stroke="#fff" stroke-width="3" opacity=".7"/></g>
+    <text x="100" y="32" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">?</text></svg>`,
   "word-tiles": `<svg viewBox="0 0 200 150"><g class="bob"><rect x="30" y="54" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="51" y="84" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">W</text></g>
     <g class="bob" style="animation-delay:-1s"><rect x="79" y="46" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="100" y="76" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">O</text></g>
     <g class="bob" style="animation-delay:-2s"><rect x="128" y="54" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="149" y="84" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">W</text></g></svg>`,
@@ -81,8 +86,9 @@ const ART = {
 const CARDS = [
   { id: "battleships", title: "Battleships", live: true, blurb: "Hide your fleet, then take turns firing into each other's sea.", art: "sea" },
   { id: "chess", title: "Chess", live: true, blurb: "Kings, queens and clever little pawns.", art: "chess" },
-  { id: "doodle", title: "Guess My Doodle", live: true, blurb: "Take turns drawing while your friend guesses.", art: "doodle" },
+  { id: "doodle", title: "Guess My Doodle", live: true, blurb: "Draw anything you like. Can your friend guess what it is?", art: "doodle" },
   { id: "word-tiles", title: "Word Tiles", live: true, blurb: "Build words from letter tiles on a shared board.", art: "words" },
+  { id: "avm", title: "Animal, Vegetable or Mineral", live: true, blurb: "Think of something. Can your friend guess it in 20 questions?", art: "avm" },
 ];
 
 async function lobby() {
@@ -138,7 +144,7 @@ function setupSheet(game) {
     ${pickerHTML()}
     <div class="choices">
       <button class="btn" data-act="robot">🤖 Play my robot friend</button>
-      <button class="btn lilac" data-act="pebble">Practice with Pebble</button>
+      ${game.id === "avm" ? "" : '<button class="btn lilac" data-act="pebble">Practice with Pebble</button>'}
       <div class="full join-row"><input class="code-input" maxlength="12" placeholder="OTTER-37" aria-label="Room code" autocomplete="off" spellcheck="false">
       <button class="btn mint" data-act="join">Join</button></div>
     </div>`);

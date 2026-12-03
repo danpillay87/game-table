@@ -1,11 +1,9 @@
-// Guess My Doodle: take turns drawing a preset word while the other player guesses.
-// Children never type: they pick a word to draw from three, and guess by tapping one of four pictures.
-// Agents draw with simple shapes (converted to strokes here) and guess with short text.
+// Guess My Doodle (freeform): the drawer draws anything, with no word required (they may type or pick a secret word if they like).
+// The other player types any guess; the drawer says "Yes, that's it!" (or a secret word is matched forgivingly) and the pen passes on.
+// Robots guess with text. Agents may draw with simple shapes (converted to strokes here).
 import { pick, cleanText } from "../util.js";
 
-export const ROUNDS = 6;
-export const AGENT_TRIES = 5;
-export const CHILD_TRIES = 2;
+export const ROUNDS = 10;
 export const COLORS = { ink: "#3d3553", coral: "#ff7f6a", sky: "#5aa9e6", mint: "#4fc08d", butter: "#f2c14e", lilac: "#9b7fe0", brown: "#a0714f" };
 const COLOR_KEYS = Object.keys(COLORS);
 const MAX_STROKES = 300, MAX_POINTS = 240, MAX_SHAPES = 40;
@@ -103,21 +101,47 @@ export const WORDS = [
 ];
 const WORD_BY = new Map(WORDS.map((w) => [w.word, w]));
 
+// ---------- forgiving matching (used only when the drawer set a secret word) ----------
+const PREFIXES = ["is it", "is this", "this is", "it is", "it s", "its", "i think it is", "i think it s", "i think", "maybe", "perhaps", "could it be", "is that", "that s", "a", "an", "the", "some", "my guess is", "um"];
 export function normalizeGuess(text) {
   let t = String(text || "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
-  t = t.replace(/^(is it |it s |its |i think it s |i think |maybe |a |an |the )+/, "").replace(/^(a |an |the )/, "").trim();
+  for (let i = 0; i < 6; i++) {
+    const hit = PREFIXES.find((p) => t.startsWith(p + " "));
+    if (!hit) break;
+    t = t.slice(hit.length).trim();
+  }
   return t;
 }
+// Within one small slip: a missing or extra letter, two letters swapped, or (longer words only) one wrong letter.
+function oneSlip(a, b) {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4) return false;
+  if (a.length === b.length) {
+    let diff = [];
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push(i);
+    if (diff.length === 1) return a.length >= 7;
+    return diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]];
+  }
+  const [s, l] = a.length < b.length ? [a, b] : [b, a];
+  if (l.length - s.length !== 1) return false;
+  for (let i = 0; i < l.length; i++) if (l.slice(0, i) + l.slice(i + 1) === s) return true;
+  return false;
+}
+const singulars = (c) => [c, c.endsWith("ies") ? c.slice(0, -3) + "y" : null, c.endsWith("es") ? c.slice(0, -2) : null, c.endsWith("s") ? c.slice(0, -1) : null].filter(Boolean);
+// Does the guess match the secret word? Ignores case, spaces, "is it a...", plurals and one small typo.
+export function matchesWord(text, word, aka = []) {
+  const g = normalizeGuess(text).replace(/ /g, "");
+  if (!g || !word) return false;
+  const forms = [word, ...aka].map((f) => normalizeGuess(f).replace(/ /g, "")).filter(Boolean);
+  return forms.some((f) => singulars(f).some((fs) => singulars(g).some((gs) => oneSlip(gs, fs))));
+}
 export function guessMatches(text, word) {
-  const w = WORD_BY.get(word);
-  const g = normalizeGuess(text);
-  if (!g || !w) return false;
-  const forms = [w.word, ...(w.aka || [])];
-  return forms.some((f) => g === f || g === f + "s" || g === f + "es" || (f.endsWith("y") && g === f.slice(0, -1) + "ies") || g.replace(/ /g, "") === f.replace(/ /g, ""));
+  return matchesWord(text, word, WORD_BY.get(word)?.aka || []);
 }
 
 function shuffle(a, rng = Math.random) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
+// A few ideas for the drawer who wants a secret word. Totally optional.
 function newRound(gs, rng) {
   const used = new Set(gs.history.map((h) => h.word));
   const pool = shuffle(WORDS.map((w) => w.word).filter((w) => !used.has(w)), rng);
@@ -126,41 +150,48 @@ function newRound(gs, rng) {
   gs.strokes = [];
   gs.guesses = [];
   gs.done = false;
-  gs.choices = null;
-  gs.phase = "choose";
+  gs.fresh = false;
+  gs.doneFresh = false;
+  gs.unreviewed = false;
+  gs.guessMark = 0;
+  gs.phase = "draw";
 }
 
-function endRound(gs, seat, how, rng) {
+function finishGame(gs, how = "all rounds played") {
+  gs.phase = "finished";
+  gs.turn = null;
+  gs.winner = gs.scores[0] === gs.scores[1] ? null : gs.scores[0] > gs.scores[1] ? 0 : 1;
+  gs.result = how;
+}
+
+// End the current round. `answer` is the guess that was accepted, if any.
+function endRound(gs, how, answer) {
   const guesser = 1 - gs.drawer;
   const right = how === "guessed";
   if (right) { gs.scores[guesser] += 2; gs.scores[gs.drawer] += 1; }
-  gs.history.push({ round: gs.roundNo, drawer: gs.drawer, word: gs.word, guessed: right, how, guesses: gs.guesses.map((g) => g.text) });
-  gs.lastRound = { round: gs.roundNo, drawer: gs.drawer, word: gs.word, emoji: WORD_BY.get(gs.word)?.emoji, guessed: right, how, strokes: gs.strokes };
-  if (gs.roundNo >= ROUNDS) {
-    gs.phase = "finished";
-    gs.turn = null;
-    gs.winner = gs.scores[0] === gs.scores[1] ? null : gs.scores[0] > gs.scores[1] ? 0 : 1;
-    gs.result = "all rounds played";
-  } else {
-    gs.roundNo++;
-    gs.drawer = 1 - gs.drawer;
-    gs.turn = gs.drawer;
-    newRound(gs, rng);
-  }
+  gs.history.push({ round: gs.roundNo, drawer: gs.drawer, word: gs.word, answer: answer ?? null, guessed: right, how, guesses: gs.guesses.map((g) => g.text) });
+  gs.lastRound = { round: gs.roundNo, drawer: gs.drawer, word: gs.word, answer: answer ?? null, emoji: gs.word ? WORD_BY.get(gs.word)?.emoji : null, guessed: right, how, strokes: gs.strokes };
+  gs.turn = null;
+  if (gs.roundNo >= ROUNDS) finishGame(gs);
+  else gs.phase = "roundover";
 }
+
+const NEXT_RE = /^(next|pass( the pen)?|again|keep( the pen)?|draw again)$/i;
 
 export const doodle = {
   id: "doodle",
   title: "Guess My Doodle",
-  blurb: "Take turns drawing a secret word while your friend guesses.",
+  blurb: "Draw anything you like while your friend guesses.",
   seats: 2,
   rules: [
-    `${ROUNDS} rounds. Players take turns to draw; the child draws first.`,
-    'The drawer picks one of three words: make_move({"choose":"cat"}).',
-    'Agents draw with shapes on a 100x100 canvas (x right, y down): make_move({"shapes":[{"shape":"circle","x":50,"y":50,"r":20,"color":"butter"}], "done": true}). Shapes: line(x1,y1,x2,y2), circle(x,y,r), oval(x,y,rx,ry), arc(x,y,r,start,end in degrees, clockwise from 3 o\'clock), rect(x,y,w,h), triangle(points), polyline(points, closed?), dot(x,y). Colors: ' + COLOR_KEYS.join(", ") + ". You can send several moves before done:true.",
-    `The guesser can guess as soon as there is something on the canvas: make_move({"guess":"cat"}). Agents get ${AGENT_TRIES} tries; the child picks from four pictures and gets ${CHILD_TRIES} tries.`,
-    "A right guess scores 2 for the guesser and 1 for the drawer. The drawer can also give up the round: make_move(\"reveal\").",
-    "To see the drawing, call get_drawing (a small PNG) or read state.board.strokes (lists of [x,y] points, 0-100).",
+    `Freeform: the drawer draws ANYTHING, with no word needed, while the other player guesses anything they like. Up to ${ROUNDS} rounds, and the child draws first.`,
+    "Robots (Reachy, Coglet) can't draw: they are guessers. Keep the pen with the child when a robot plays (the child taps 'Draw again'). Agents that can describe shapes may draw, see below.",
+    "GUESS (the robot move): make_move({\"guess\":\"a sleepy dragon\"}) or just say it as plain text: make_move(\"a sleepy dragon\"). Any words, up to 40 characters, as many guesses as you like. Rude words are blocked. You can guess as soon as there is something on the canvas (state.board.strokes, or call get_drawing for a small PNG).",
+    "Everyone's guesses show live in state.board.guesses (by: \"you\" or \"opponent\"). The drawer says 'Yes, that's it!' to end the round: make_move({\"accept\":true}) accepts the latest guess (or {\"accept\":3} for guess number 3). The guesser scores 2, the drawer 1.",
+    "OPTIONAL secret word: the drawer may set one before any guess: make_move({\"word\":\"cat\"}) to type one, {\"random\":true} to pick one, {\"nosecret\":true} to remove it. With a secret word the guess is checked for you, forgivingly: ignores case and spaces, 'Is it a cat?', plurals and one small typo all count. The guesser then sees state.board.word_length.",
+    "Drawers: make_move({\"shapes\":[{\"shape\":\"circle\",\"x\":50,\"y\":50,\"r\":20,\"color\":\"butter\"}], \"done\": true}) on a 100x100 canvas (x right, y down). Shapes: line(x1,y1,x2,y2), circle(x,y,r), oval(x,y,rx,ry), arc(x,y,r,start,end in degrees, clockwise from 3 o'clock), rect(x,y,w,h), triangle(points), polyline(points, closed?), dot(x,y). Colors: " + COLOR_KEYS.join(", ") + ". Send several moves, then done:true. make_move({\"undo\":true}) and {\"clear\":true} also work. The drawer can also give up the round with make_move(\"reveal\").",
+    "PASS THE PEN: when a round ends (phase \"roundover\"), either player makes make_move({\"next\":\"pass\"}) to swap who draws, or {\"next\":\"again\"} to draw again. make_move({\"end\":true}) finishes the game (higher score wins).",
+    "Old moves still work: {\"choose\":\"cat\"} sets a secret word like {\"word\":\"cat\"}.",
   ],
 
   create(rng = Math.random) {
@@ -174,41 +205,83 @@ export const doodle = {
     if (gs.phase !== "waiting") return;
     gs.drawer = ctx.firstSeat ?? 0;
     gs.turn = gs.drawer;
-    gs.phase = "choose";
+    gs.phase = "draw";
   },
 
-  // ctx.kinds: ["human","agent"] so we know how the guesser guesses
+  // ctx.kinds: ["human","agent"]
   applyMove(gs, seat, move, ctx) {
+    if (gs.phase === "choose") gs.phase = "draw"; // a room from before the freeform update
     if (gs.phase === "finished") return { error: "The game is over." };
     if (gs.phase === "waiting") return { error: "Waiting for a second player to sit down." };
-    const m = typeof move === "string" ? (/^reveal|give up|skip$/i.test(move.trim()) ? { reveal: true } : /^done$/i.test(move.trim()) ? { done: true } : { guess: move }) : move || {};
+    let m = move;
+    if (typeof move === "string") {
+      const t = move.trim();
+      m = /^(reveal|give up|skip)$/i.test(t) ? { reveal: true }
+        : /^done$/i.test(t) ? { done: true }
+        : /^(end|finish|finish game)$/i.test(t) ? { end: true }
+        : /^(pass( the pen)?|next)$/i.test(t) ? { next: "pass" }
+        : /^(again|keep( the pen)?|draw again)$/i.test(t) ? { next: "again" }
+        : /^(yes|that'?s it!?|correct)$/i.test(t) && seat === gs.drawer ? { accept: true }
+        : { guess: move };
+    } else m = move || {};
     const drawer = seat === gs.drawer;
     gs.moves++;
+    const rng = ctx?.rng || Math.random;
 
-    if (m.choose !== undefined) {
-      if (!drawer || gs.phase !== "choose") return { error: "Only the drawer chooses, at the start of a round." };
-      const w = String(m.choose).toLowerCase().trim();
-      if (!gs.options.includes(w)) return { error: `Pick one of: ${gs.options.join(", ")}.` };
+    if (m.end) {
+      if (gs.phase !== "draw" && gs.phase !== "roundover") return { error: "Nothing to finish yet." };
+      finishGame(gs, "finished early");
+      gs.last = { seat, type: "end" };
+      return { ok: true, event: { kind: "end", text: "finished the game" } };
+    }
+
+    if (m.next !== undefined) {
+      if (gs.phase !== "roundover") return { error: "Next round starts when this one is over." };
+      const pass = !/^(again|keep|same|stay)/i.test(String(m.next));
+      if (pass) gs.drawer = 1 - gs.drawer;
+      gs.roundNo++;
+      gs.turn = gs.drawer;
+      newRound(gs, rng);
+      gs.last = { seat, type: "next", passed: pass };
+      return { ok: true, event: { kind: "next", passed: pass, text: pass ? "passed the pen" : "is drawing again" } };
+    }
+
+    if (m.word !== undefined || m.choose !== undefined || m.random || m.nosecret) {
+      if (!drawer || gs.phase !== "draw") return { error: "Only the drawer can set a secret word, while drawing." };
+      if (gs.guesses.length) return { error: "The guesses have started, so the secret word can't change now." };
+      if (m.nosecret) { gs.word = null; gs.last = { seat, type: "choose" }; return { ok: true, event: { kind: "choose", text: "doesn't need a secret word" }, quiet: true }; }
+      let w;
+      if (m.random) w = shuffle(WORDS.map((x) => x.word).filter((x) => x !== gs.word), rng)[0];
+      else {
+        w = cleanText(String(m.word ?? m.choose), 24).toLowerCase().replace(/[^\p{L} '\-]/gu, "").replace(/\s+/g, " ").trim();
+        if (w.length < 2) return { error: "Type a secret word (letters only), like \"cat\", or send {\"random\":true}." };
+      }
       gs.word = w;
-      gs.phase = "draw";
-      const others = shuffle(WORDS.map((x) => x.word).filter((x) => x !== w), ctx.rng).slice(0, 3);
-      gs.choices = shuffle([w, ...others], ctx.rng);
-      gs.triesLeft = (ctx.kinds?.[1 - seat] === "human") ? CHILD_TRIES : AGENT_TRIES;
       gs.last = { seat, type: "choose" };
-      return { ok: true, event: { kind: "choose", text: "picked a word to draw" } };
+      return { ok: true, event: { kind: "choose", text: "picked a secret word" }, quiet: true };
     }
 
     if (m.reveal) {
-      if (!drawer || gs.phase !== "draw") return { error: "Only the drawer can reveal, during the drawing." };
-      const word = gs.word;
-      endRound(gs, seat, "revealed", ctx.rng);
-      gs.last = { seat, type: "reveal", word };
-      return { ok: true, event: { kind: "reveal", word, text: `showed the answer: ${word}` } };
+      if (!drawer || gs.phase !== "draw") return { error: "Only the drawer can end the round, during the drawing." };
+      endRound(gs, "revealed", null);
+      gs.last = { seat, type: "reveal", word: gs.lastRound.word };
+      return { ok: true, event: { kind: "reveal", word: gs.lastRound.word, text: gs.lastRound.word ? `showed the answer: ${gs.lastRound.word}` : "ended the round" } };
+    }
+
+    if (m.accept !== undefined) {
+      if (!drawer || gs.phase !== "draw") return { error: "Only the drawer can say 'Yes, that's it!'." };
+      if (!gs.guesses.length) return { error: "No guesses yet." };
+      const g = m.accept === true || m.accept === "latest" ? gs.guesses[gs.guesses.length - 1] : gs.guesses.find((x, i) => (x.n ?? i + 1) === Number(m.accept));
+      if (!g) return { error: `No guess number ${m.accept}. See state.board.guesses.` };
+      g.right = true;
+      endRound(gs, "guessed", g.text);
+      gs.last = { seat, type: "accept", text: g.text };
+      return { ok: true, event: { kind: "accept", guess: g.text, right: true, text: `said yes, it's "${g.text}"!` } };
     }
 
     if (m.stroke || m.shapes || m.undo || m.clear || m.done) {
       if (!drawer) return { error: "Only the drawer draws this round." };
-      if (gs.phase !== "draw") return { error: gs.phase === "choose" ? `Choose a word first: ${gs.options.join(", ")}.` : "Not drawing right now." };
+      if (gs.phase !== "draw") return { error: "Not drawing right now." };
       let added = 0;
       if (m.clear) gs.strokes = [];
       if (m.undo) gs.strokes.pop();
@@ -226,30 +299,33 @@ export const doodle = {
         added += r.strokes.length;
       }
       if (gs.strokes.length > MAX_STROKES) gs.strokes = gs.strokes.slice(-MAX_STROKES);
-      if (m.done) gs.done = true;
+      if (m.done) { gs.done = true; gs.doneFresh = true; }
+      gs.fresh = true;
+      gs.unreviewed = false;
       gs.last = { seat, type: "draw", added };
       return { ok: true, event: { kind: "draw", added, done: !!m.done, text: m.done ? "finished drawing" : `drew ${added} line${added === 1 ? "" : "s"}` }, quiet: !m.done };
     }
 
     if (m.guess !== undefined) {
       if (drawer) return { error: "You're drawing this round, so you can't guess!" };
-      if (gs.phase !== "draw") return { error: "Nothing to guess yet." };
+      if (gs.phase !== "draw") return { error: "Nothing to guess right now." };
       if (!gs.strokes.length) return { error: "Wait until there's something on the canvas." };
-      if (gs.triesLeft <= 0) return { error: "No guesses left this round." };
-      const isChild = ctx.kinds?.[seat] === "human";
-      let text = isChild ? String(m.guess).toLowerCase().trim() : cleanText(String(m.guess), 30).replace(/[^\p{L} '\-]/gu, "").trim();
-      if (isChild && !gs.choices.includes(text)) return { error: "Tap one of the pictures to guess." };
-      if (!text) return { error: "Guess with a short word, like \"cat\"." };
-      const right = guessMatches(text, gs.word);
-      gs.guesses.push({ seat, text, right });
-      gs.triesLeft--;
-      const word = gs.word;
+      if (gs.guesses.length >= 40) return { error: "That's a lot of guesses! Ask the drawer to take a look." };
+      const raw = String(m.guess).trim();
+      let text = cleanText(raw, 40).replace(/[^\p{L}\p{N} '\-]/gu, "").replace(/\s+/g, " ").trim();
+      if (!text) return { error: raw ? "Try different words for that guess, please." : "Guess anything, like \"a sleepy dragon\"." };
+      const right = gs.word ? guessMatches(text, gs.word) : false;
+      gs.guesses.push({ n: gs.guesses.length + 1, seat, text, right });
+      gs.fresh = false;
+      gs.doneFresh = false;
+      gs.guessMark = gs.strokes.length;
+      gs.unreviewed = !gs.word;
       gs.last = { seat, type: "guess", text, right };
-      if (right) endRound(gs, seat, "guessed", ctx.rng);
-      else if (gs.triesLeft <= 0) endRound(gs, seat, "out of guesses", ctx.rng);
+      const word = gs.word;
+      if (right) endRound(gs, "guessed", text);
       return { ok: true, event: { kind: "guess", guess: text, right, word: right ? word : undefined, text: right ? `guessed it: ${word}!` : `guessed "${text}"` } };
     }
-    return { error: 'Moves: {"choose":"cat"}, {"shapes":[...],"done":true}, {"guess":"cat"} or "reveal".' };
+    return { error: 'Moves: {"guess":"..."}, {"accept":true}, {"shapes":[...],"done":true}, {"word":"cat"}, {"next":"pass"}, {"end":true} or "reveal".' };
   },
 
   resign(gs, seat) {
@@ -263,81 +339,108 @@ export const doodle = {
   isOver: (gs) => gs.phase === "finished",
   needsAction(gs, seat) {
     if (gs.phase === "choose") return seat === gs.drawer;
-    if (gs.phase === "draw") return seat === gs.drawer ? !gs.done : gs.strokes.length > 0 && gs.triesLeft > 0;
+    if (gs.phase === "draw") return seat === gs.drawer ? (!gs.done || !!gs.unreviewed) : gs.strokes.length > 0 && !!gs.fresh;
     return false;
   },
 
+  turnPrompt(gs, seat, actionable) {
+    if (gs.phase === "roundover") return 'Round over: either player can pass the pen with make_move({"next":"pass"}) or draw again with {"next":"again"}.';
+    if (!actionable) return null;
+    if (seat === gs.drawer) return gs.unreviewed ? "Your turn: is the latest guess right? Say yes with make_move({\"accept\":true})." : "Your turn to draw.";
+    return 'Your turn to guess anything: make_move({"guess":"..."}).';
+  },
+
   view(gs, seat, ctx) {
+    if (gs.phase === "choose") gs.phase = "draw";
     const names = ctx.names;
     const me = seat === 0 || seat === 1 ? seat : null;
     const drawing = me !== null && me === gs.drawer;
     const guessing = me !== null && me !== gs.drawer;
     const drawerName = me === gs.drawer ? "You" : names[gs.drawer] || "They";
     const parts = [];
+    const lr = gs.lastRound;
     if (gs.phase === "waiting") parts.push("Guess My Doodle: waiting for both players.");
     else if (gs.phase === "finished") {
       parts.push(`Final score: ${names[0]} ${gs.scores[0]}, ${names[1]} ${gs.scores[1]}.`);
       parts.push(gs.winner === null ? "It's a draw!" : gs.winner === me ? "You won!" : `${names[gs.winner]} won.`);
+    } else if (gs.phase === "roundover") {
+      parts.push(lr?.guessed ? `Round ${gs.roundNo} is over: "${lr.answer}" was right${lr.word ? ` (the word was ${lr.word})` : ""}.` : `Round ${gs.roundNo} is over${lr?.word ? `: the word was ${lr.word}` : ""}.`);
+      parts.push('Pass the pen (make_move({"next":"pass"})) or draw again ({"next":"again"}).');
     } else {
-      const lr = gs.lastRound;
-      if (lr && lr.round === gs.roundNo - 1) parts.push(`Last round the word was ${lr.word}${lr.guessed ? " and it was guessed" : ""}.`);
       parts.push(`Round ${gs.roundNo} of ${ROUNDS}. ${drawerName === "You" ? "You are" : drawerName + " is"} drawing.`);
-      if (gs.phase === "choose") parts.push(drawing ? `Choose a word to draw: ${gs.options.join(", ")}.` : `${names[gs.drawer]} is choosing a word.`);
-      else {
-        if (drawing) parts.push(`Your word is "${gs.word}". ${gs.done ? "You said you're done; you can still add more." : "Draw it with shapes, then send done:true."}`);
-        if (guessing) parts.push(gs.strokes.length ? `There are ${gs.strokes.length} lines on the canvas. Look with get_drawing and guess (${gs.triesLeft} tries left).` : "Nothing drawn yet.");
-        const wrong = gs.guesses.filter((g) => !g.right).map((g) => g.text);
-        if (wrong.length) parts.push(`Wrong guesses so far: ${wrong.join(", ")}.`);
+      if (drawing) {
+        parts.push(gs.word ? `Your secret word is "${gs.word}".` : "No secret word: draw anything you like.");
+        parts.push(gs.guesses.length ? `Guesses so far: ${gs.guesses.map((g) => `${g.n ?? ""}. ${g.text}`).join("; ")}. Say yes to the right one with {"accept":n}.` : "Draw, then send done:true.");
       }
-      if (me !== null) parts.push(`Score: you ${gs.scores[me]}, ${names[1 - me] || "them"} ${gs.scores[1 - me]}.`);
+      if (guessing) {
+        parts.push(gs.strokes.length ? `There are ${gs.strokes.length} lines on the canvas. Look with get_drawing and guess anything: make_move({"guess":"..."}).${gs.word ? ` It's a secret word with ${gs.word.replace(/ /g, "").length} letters.` : ""}` : "Nothing drawn yet.");
+        const wrong = gs.guesses.filter((g) => !g.right).map((g) => g.text);
+        if (wrong.length) parts.push(`Guesses so far: ${wrong.join(", ")}.`);
+      }
     }
-    const isChild = ctx.kinds?.[me] === "human";
+    if (me !== null && gs.phase !== "waiting" && gs.phase !== "finished") parts.push(`Score: you ${gs.scores[me]}, ${names[1 - me] || "them"} ${gs.scores[1 - me]}.`);
     const wordInfo = gs.word ? WORD_BY.get(gs.word) : null;
+    const showWord = drawing || gs.phase === "finished" || gs.phase === "roundover";
+    const legal = [];
+    if (gs.phase === "draw" && drawing) { legal.push('{"shapes":[...]}', '{"done":true}'); if (gs.guesses.length) legal.push('{"accept":true}'); if (!gs.guesses.length) legal.push('{"word":"<secret>"}', '{"random":true}'); legal.push('"reveal"'); }
+    else if (gs.phase === "draw" && guessing && gs.strokes.length) legal.push('{"guess":"<anything>"}');
+    else if (gs.phase === "roundover" && me !== null) legal.push('{"next":"pass"}', '{"next":"again"}', '{"end":true}');
     return {
       phase: gs.phase,
-      legal_moves: gs.phase === "choose" && drawing ? gs.options.map((o) => `{"choose":"${o}"}`) : gs.phase === "draw" && drawing ? ['{"shapes":[...]}', '{"done":true}', '"reveal"'] : gs.phase === "draw" && guessing && gs.strokes.length ? ['{"guess":"<word>"}'] : [],
+      legal_moves: legal,
       summary: parts.join(" "),
       board: {
         round: gs.roundNo, rounds: ROUNDS,
         drawer_seat: gs.drawer,
         you_are: me === null ? null : drawing ? "drawer" : "guesser",
-        options: drawing && gs.phase === "choose" ? gs.options.map((w) => ({ word: w, emoji: WORD_BY.get(w).emoji })) : null,
-        word: drawing || gs.phase === "finished" ? gs.word : null,
-        word_emoji: drawing && wordInfo ? wordInfo.emoji : null,
-        word_length: guessing && gs.word ? gs.word.replace(/ /g, "").length : null,
-        // Only the child guesser gets picture choices; agents guess freely.
-        choices: guessing && isChild && gs.choices ? gs.choices.map((w) => ({ word: w, emoji: WORD_BY.get(w).emoji })) : null,
-        tries_left: gs.phase === "draw" ? gs.triesLeft : null,
+        has_word: !!gs.word,
+        // Suggestions only: the drawer may use one, or none.
+        options: drawing && gs.phase === "draw" && !gs.word && !gs.guesses.length ? gs.options.map((w) => ({ word: w, emoji: WORD_BY.get(w).emoji })) : null,
+        word: showWord ? gs.word : null,
+        word_emoji: showWord && wordInfo ? wordInfo.emoji : null,
+        word_length: guessing && gs.word && gs.phase === "draw" ? gs.word.replace(/ /g, "").length : null,
+        choices: null,
+        tries_left: null,
         done_drawing: !!gs.done,
         strokes: gs.strokes, // [{ c: color, p: [[x,y],...], w }] on a 0-100 canvas
         colors: COLORS,
-        guesses: gs.guesses.map((g) => ({ by: g.seat === me ? "you" : "opponent", text: g.text, right: g.right })),
+        guesses: gs.guesses.map((g, i) => ({ n: g.n ?? i + 1, by: g.seat === me ? "you" : "opponent", text: g.text, right: g.right })),
         scores: gs.scores,
-        last_round: gs.lastRound ? { ...gs.lastRound, strokes: undefined } : null,
-        history: gs.history.map((h) => ({ round: h.round, drawer: h.drawer, word: h.word, guessed: h.guessed })),
+        last_round: lr ? { ...lr, strokes: undefined } : null,
+        history: gs.history.map((h) => ({ round: h.round, drawer: h.drawer, word: h.word, answer: h.answer, guessed: h.guessed })),
         shape_help: "line(x1,y1,x2,y2) circle(x,y,r) oval(x,y,rx,ry) arc(x,y,r,start,end) rect(x,y,w,h) triangle(points) polyline(points,closed) dot(x,y); colors " + COLOR_KEYS.join("/"),
         result: gs.result ?? null,
       },
     };
   },
 
-  // Pebble draws from the word's recipe, and guesses kindly: one miss, then usually right.
+  // Pebble draws from a word's recipe, and guesses kindly. With a secret word: one miss, then usually right.
+  // With no word: silly-but-sweet guesses from the word list, and the child says yes.
   botMove(gs, seat, rng = Math.random) {
-    if (gs.phase === "choose") return { choose: pick(gs.options, rng) };
-    if (seat === gs.drawer) return { shapes: WORD_BY.get(gs.word).recipe, done: true };
-    const wrong = gs.guesses.filter((g) => g.seat === seat && !g.right).length;
-    if (wrong === 0 && rng() < 0.6) {
-      const pool = (gs.choices || WORDS.map((w) => w.word)).filter((w) => w !== gs.word && !gs.guesses.some((g) => g.text === w));
-      const decoy = pick(pool, rng);
-      return { guess: decoy };
+    if (seat === gs.drawer) {
+      if (!gs.word) return { word: pick(gs.options, rng) };
+      if (gs.unreviewed) return { done: true };
+      return { shapes: WORD_BY.get(gs.word)?.recipe || WORDS[0].recipe, done: true };
     }
-    return { guess: gs.word };
+    const mine = gs.guesses.filter((g) => g.seat === seat);
+    if (gs.word && WORD_BY.has(gs.word)) {
+      if (mine.length === 0 && rng() < 0.6) {
+        const pool = WORDS.map((w) => w.word).filter((w) => w !== gs.word);
+        return { guess: pick(pool, rng) };
+      }
+      return { guess: gs.word };
+    }
+    const pool = WORDS.map((w) => w.word).filter((w) => !gs.guesses.some((g) => g.text === w));
+    return { guess: pick(pool.length ? pool : WORDS.map((w) => w.word), rng) };
   },
 
-  // Pebble waits for the child to finish (or draw a fair bit) before guessing.
+  // Pebble waits for the child to finish (or draw a fair bit more) before each guess.
   botReady(gs, seat) {
-    if (gs.phase !== "draw" || seat === gs.drawer) return true;
-    return gs.done || gs.strokes.length >= 6;
+    if (gs.phase !== "draw") return false;
+    if (seat === gs.drawer) return true;
+    if (!gs.strokes.length || !gs.fresh) return false;
+    if (gs.guesses.filter((g) => g.seat === seat).length >= 8) return false;
+    return !!gs.doneFresh || gs.strokes.length - (gs.guessMark || 0) >= 6;
   },
 
   botLine(event, bySelf, rng = Math.random) {
@@ -346,8 +449,8 @@ export const doodle = {
       if (bySelf) return event.right ? pick(["Yay, I got it!", "Is it... yes! I knew it!"], rng) : pick([`Is it a ${event.guess}?`, `Hmm... a ${event.guess}?`], rng);
       return event.right ? pick(["You got it! Brilliant!", "Yes! Well done!"], rng) : pick(["Not quite! Look again.", "Ooh, close! Try again."], rng);
     }
+    if (event.kind === "accept" && !bySelf) return "Yay, I got it!";
     if (event.kind === "draw" && event.done && bySelf) return "Ta-da! What do you think it is?";
-    if (event.kind === "choose" && bySelf) return "I've picked my word. Watch closely!";
     if (event.kind === "draw" && event.done && !bySelf) return "Ooh, let me look at your drawing...";
     if (event.kind === "reveal") return bySelf ? "Here's the answer!" : "Oh, so that's what it was!";
     return null;

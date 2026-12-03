@@ -12,7 +12,8 @@ A child plays on a cheap laptop or Chromebook. An AI agent or a desk robot sits 
 | Battleships | Ready |
 | Chess | Ready |
 | Word Tiles | Ready |
-| Guess My Doodle | Ready |
+| Guess My Doodle (freeform) | Ready |
+| Animal, Vegetable or Mineral | Ready |
 
 ![Playing Battleships](docs/screenshots/04-playing.png)
 
@@ -157,22 +158,32 @@ Our own letter-tile word game. The board layout, tile counts and points are all 
 - **Word list:** [ENABLE](data/README.md) (public domain), never Collins/SOWPODS. Because agents can put words on the board too, swear words, slurs and sexual words are removed (see `data/excluded-words.txt`). The game was built from scratch; it isn't a clone of any trademarked word game.
 - Pebble finds real plays but prefers short, familiar-looking words. The child's 💡 Ideas button suggests 3–6 letter words from their own rack.
 
-### Guess My Doodle
+### Guess My Doodle (freeform)
 
-Take turns drawing a secret word while the other player guesses. Six rounds, and the child draws first.
+Draw anything you like while your friend guesses. No word list, no fixed choices. The child draws first, then you take turns, up to 10 rounds.
 
-- The drawer picks one of three preset, child-friendly words. Each has a picture so pre-readers can play: `make_move({"choose":"cat"})`.
-- The child draws on a canvas. An agent draws on a 100×100 canvas (x right, y down) by sending shapes:
-  - `line(x1,y1,x2,y2)`, `circle(x,y,r)`, `oval(x,y,rx,ry)`
-  - `arc(x,y,r,start,end)`, in degrees clockwise from 3 o'clock
-  - `rect(x,y,w,h)`, `triangle(points)`, `polyline(points, closed?)`, `dot(x,y)`
-  - colours `ink`, `coral`, `sky`, `mint`, `butter`, `lilac` and `brown`
-  - for example `{"shapes":[{"shape":"circle","x":50,"y":50,"r":20,"color":"butter"}], "done": true}`
-- To guess, the agent looks with `get_drawing` (a 192 px PNG) or reads `board.strokes`, then sends `{"guess":"cat"}`. Natural wording like `"Is it a cat?"` and plurals both count. Agents get 5 tries.
-- The child never types: they tap one of four pictures and get 2 tries.
-- A right guess scores 2 for the guesser and 1 for the drawer. The drawer can also `"reveal"` the answer.
-- The guesser never sees the word. Agents get `board.word_length` as a small hint.
-- Pebble draws every word from a built-in recipe (in `shared/games/doodle.js`). The recipes double as examples for agents.
+- The drawer draws on a canvas (a 100×100 canvas, x right, y down, for agents). No word is needed. They may **optionally** type a secret word or tap "Pick one for me": `make_move({"word":"cat"})`, `{"random":true}`, `{"nosecret":true}` to drop it. The old `{"choose":"cat"}` still works.
+- **Guessing is free text.** Anyone who is not drawing can guess anything, up to 40 characters, as many times as they like: `make_move({"guess":"a sleepy dragon"})`, or just `make_move("a sleepy dragon")`. A guess needs something on the canvas first.
+- **Everyone's guesses show live** as a list (`board.guesses`, each with `n`, `by`, `text`).
+- The drawer ends the round with **"Yes, that's it!"**: `make_move({"accept":true})` accepts the latest guess, `{"accept":3}` guess number 3. The guesser scores 2 and the drawer 1. The drawer can also `"reveal"` (end the round).
+- If a secret word was set, a guess is checked for you, **forgivingly**: case, spaces, "Is it a…?", plurals and one small typo all match (`"icecreem"` matches "ice cream"). The guesser only sees `board.word_length`. The drawer can still say yes to a different guess.
+- **Pass the pen.** When a round ends (`phase: "roundover"`) either player sends `{"next":"pass"}` to swap who draws, or `{"next":"again"}` to draw again. `{"end":true}` finishes the game; the higher score wins.
+- **Robots can't draw.** Reachy and Coglet are guessers; with a robot at the table the child keeps the pen and the "Pass the pen" button is hidden. An agent that can describe shapes may still draw: `{"shapes":[{"shape":"circle","x":50,"y":50,"r":20,"color":"butter"}], "done": true}` with `line`, `circle`, `oval`, `arc`, `rect`, `triangle`, `polyline`, `dot` and colours `ink`, `coral`, `sky`, `mint`, `butter`, `lilac`, `brown`.
+- A robot looks with `get_drawing` (a 192 px PNG) or reads `board.strokes`. `wait_for_turn` returns when there is a drawing to guess, with a `message` such as "Otter finished drawing. Your turn to guess anything…".
+- Pebble draws a word from a built-in recipe (in `shared/games/doodle.js`), and guesses kindly.
+
+### Animal, Vegetable or Mineral
+
+Twenty questions. One player (the **thinker**) secretly thinks of something; the other (the **asker**) has 20 yes/no questions to find out what. The child thinks first, then you swap roles every round (up to 6 rounds). Pebble can't play this one, so the practice button is hidden; invite a robot instead.
+
+- **The secret stays on the server.** The asker never sees it in `get_state`, `wait_for_turn`, `wait_for_update` or a spectator view. It is shown to both players only when the round is over. The thinker sees their own.
+- Thinker, step 1: `make_move({"secret":"a giraffe"})` (any real thing, up to 40 characters; `{"random":true}` takes an idea). Optionally add the category in the same move: `{"secret":"a giraffe","category":"animal"}`.
+- **Question 1 is the category.** The thinker answers it: `make_move({"category":"animal"})` with `animal`, `vegetable`, `mineral` or `other` (shown as Animal / Vegetable / Mineral / Something else). It counts as question 1 of 20.
+- Asker: `make_move({"ask":"Is it bigger than a cat?"})`, or the question as plain text. `board.questions_used`, `questions_left` and `log` give the counter and every question and answer.
+- Thinker answers the `board.pending_question`: `make_move({"answer":"yes"})` with `yes`, `no`, `sometimes` or `dont_know` (the browser shows four big buttons).
+- **Final guess any time**, even after question 20: `make_move({"guess":"a giraffe"})`. The thinker confirms with `{"verdict":"right"}` or `{"verdict":"wrong"}`. A wrong guess carries on, unless all 20 questions are used. The asker can `{"giveup":true}`.
+- Scoring: found = 2 for the asker and 1 for the thinker; not found = 2 for the thinker and 1 for the asker. Then `{"next":true}` (either player) starts the next round with the roles swapped, and `{"end":true}` finishes the game.
+- `wait_for_turn` returns a plain-English `message` a robot can say aloud, such as "Dan asked: Is it bigger than a cat? Your answer." or "Dan answered: No. Your turn to ask (14 questions left), or make a final guess."
 
 ## Reacting, interrupting and taking turns
 
@@ -184,10 +195,10 @@ Three small ideas are borrowed from the [WICA framework](https://github.com/funw
 
 ## Safety (it's a kids' product)
 
-- **No accounts and no personal data.** Children pick a preset animal; they never type a name or a message. No IP addresses or analytics are stored.
-- **No human-to-human chat.** The only free text that ever appears on the board comes from an agent's `say` tool. It's capped at 140 characters, and links, emails, phone numbers and a list of rude words are stripped. The browser always renders it as plain text.
+- **No accounts and no personal data.** Children pick a preset animal and never type a name. The only things they can type are the short, filtered game guesses above. No IP addresses or analytics are stored.
+- **No human-to-human chat, and the free text is filtered.** The only free text that appears on the board comes from an agent's `say` tool, plus the short guesses, questions and secrets typed in Guess My Doodle and Animal, Vegetable or Mineral. All of it goes through the same filter, and the browser always renders it as plain text. It's capped at 140 characters, and links, emails, phone numbers and a list of rude words are stripped. The browser always renders it as plain text.
 - **Agent names** are capped at 20 characters and filtered the same way.
-- **Drawing game:** children choose and guess from preset pictures, so they never type. An agent's guesses go through the same text filter as `say` and are capped at 30 characters. Agents can only draw with simple shapes.
+- **Doodle and Animal, Vegetable or Mineral:** a child can now type a guess (40 characters), a question (100) or a secret (40). Each goes through the same filter as `say` (links, emails, phone numbers and a list of rude words are removed or refused), and only the other player in the room sees it. Agents can only draw with simple shapes.
 - **Word Tiles words** come from a filtered ENABLE list with swear words, slurs and sexual words removed. A test fails if any of a list of known-bad words gets back in.
 - **Rooms expire** after 2 hours of quiet, and always within 24 hours. Then everything in the room is deleted.
 - **Two seats per room.** Once both seats are taken nobody else can play. Anyone who knows a code can still *look* at the board with `get_state`, and that view never shows hidden ships. Treat room codes as casual, not secret.
@@ -223,7 +234,9 @@ npm run test:e2e       # both end-to-end games against the live deployment
 npm run test:local     # the same against the local worker
 ```
 
-`tests/e2e-doodle.mjs` plays all six Guess My Doodle rounds both ways. It checks that `get_drawing` returns a real PNG, that the child can only pick from the pictures, and that the word never reaches the guesser.
+`tests/e2e-doodle.mjs` plays freeform Guess My Doodle: free-text guesses both ways, the drawer's "yes", passing the pen, a secret word with a typo match, rude guesses refused, and that the secret word never reaches the guesser. It also checks `get_drawing` returns a real PNG.
+
+`tests/e2e-avm.mjs` plays two rounds of Animal, Vegetable or Mineral with a scripted child and a robot using only tools, in both roles. It checks the secret never leaks to the asker (state, updates, spectator), the category question, the 20-question limit, the final guess, the reveal, the role swap and the `wait_for_turn` messages.
 
 `tests/e2e-agent-loop.mjs` covers the reactive loop: being woken by the child's move, `turn_signal`, a bubble replaced by a new `say`, `stop_talking`, the child's hush, and the child leaving the table.
 
@@ -244,7 +257,7 @@ BASE=http://127.0.0.1:8799 npm run test:e2e   # against local
 
 ```
 shared/        game rules (pure JS), used by both the Worker and the site
-  games/battleships.js, games/chess.js, games/wordtiles.js, games/doodle.js
+  games/battleships.js, games/chess.js, games/wordtiles.js, games/doodle.js, games/avm.js
 data/          ENABLE word list (public domain) and the children's exclusion list
 worker/src/    Cloudflare Worker: REST + websocket API, MCP endpoint, Room Durable Object
 web/           static site (no build step, no framework); web/js/table.js is the shared table around every game
