@@ -1,0 +1,130 @@
+// The table around every game: friend card, speech bubble, turn banner, board overlays,
+// the room-code chip in the header, and confetti. Each game UI fills in .side-main and .board-wrap.
+import { avatarSVG } from "./avatar.js";
+import { sfx } from "./sound.js";
+
+export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
+  const root = h(`<section class="room ${gameClass}">
+    <aside class="side">
+      <div class="friend card"><div class="avatar"></div><div class="who"><div class="name"></div><div class="status"><span class="dot"></span><span class="st"></span></div></div></div>
+      <div class="bubble hidden" aria-live="polite"></div>
+      <div class="side-main"></div>
+    </aside>
+    <div class="stage">
+      <div class="banner" aria-live="polite"></div>
+      <div class="board-wrap" style="position:relative"></div>
+      <div class="stage-extra"></div>
+    </div></section>`);
+  app.replaceChildren(root);
+  const $ = (s) => root.querySelector(s);
+  const shownSpeech = new Set();
+  let bubbleTimer = null, talkTimer = null, seenFirst = false, lastStatus = null;
+
+  // Speech bubbles. Only agents (and the built-in practice friend) can make these, and the
+  // text is always set with textContent so it can never become HTML.
+  function showSpeech(st) {
+    const opp = 1 - seat;
+    const fresh = st.speech.filter((b) => b.seat === opp && !shownSpeech.has(b.id));
+    st.speech.forEach((b) => shownSpeech.add(b.id));
+    const first = !seenFirst;
+    seenFirst = true;
+    const b = fresh.at(-1);
+    if (!b || (first && Date.now() - b.at > 20000)) return;
+    const el = $(".bubble");
+    el.classList.remove("hidden", "quiet");
+    el.textContent = b.text;
+    el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+    const av = $(".friend .avatar");
+    av.classList.add("talking");
+    clearTimeout(talkTimer);
+    talkTimer = setTimeout(() => av.classList.remove("talking"), Math.min(400 + b.text.length * 45, 3500));
+    sfx.pop();
+    clearTimeout(bubbleTimer);
+    bubbleTimer = setTimeout(() => el.classList.add("hidden"), 6000 + b.text.length * 60);
+  }
+
+  function renderChrome(st, { thinking = false } = {}) {
+    const opp = st.players[1 - seat];
+    const me = st.players[seat];
+    topMid.innerHTML = `<span class="code-chip">Room <b>${esc(st.room)}</b>${opp ? `<span class="score">${esc(me.name)} ${me.score} · ${opp.score} ${esc(opp.name)}</span>` : ""}</span>`;
+    const av = $(".friend .avatar");
+    const key = opp ? `${opp.name}|${opp.color}|${opp.kind}` : "empty";
+    if (av.dataset.key !== key) { av.innerHTML = avatarSVG(opp); av.dataset.key = key; }
+    av.classList.toggle("empty", !opp);
+    av.classList.toggle("thinking", !!opp && thinking);
+    $(".friend .name").textContent = opp ? opp.name : "Waiting for a friend";
+    $(".friend .dot").classList.toggle("on", !!opp?.connected);
+    $(".friend .st").textContent = !opp ? `Room code ${st.room}` : opp.kind === "bot" ? "Practice friend" : opp.connected ? "At the table" : "Away";
+    const bubble = $(".bubble");
+    if (!opp && bubble.classList.contains("hidden")) {
+      bubble.classList.remove("hidden");
+      bubble.classList.add("quiet");
+      bubble.textContent = `Tell your robot friend: “Join room ${st.room.replace("-", " ")}”`;
+    } else if (opp && bubble.classList.contains("quiet")) bubble.classList.add("hidden");
+    showSpeech(st);
+  }
+
+  function banner(text, go = false, thinking = false) {
+    const b = $(".banner");
+    b.classList.toggle("go", go);
+    b.innerHTML = esc(text) + (thinking ? ' <span class="dots"><i></i><i></i><i></i></span>' : "");
+  }
+
+  function overlay(html, cls = "") {
+    $(".board-wrap .overlay")?.remove();
+    if (!html) return null;
+    const o = h(`<div class="overlay ${cls}">${html}</div>`);
+    $(".board-wrap").append(o);
+    return o;
+  }
+
+  function confetti() {
+    const box = document.createElement("div");
+    box.className = "confetti";
+    const cols = ["#ff8f7a", "#ffd37a", "#8fdcb5", "#b9a4f0", "#8ec5ff"];
+    for (let i = 0; i < 40; i++) {
+      const p = document.createElement("i");
+      p.style.cssText = `left:${Math.random() * 100}%;background:${cols[i % 5]};animation-duration:${2.2 + Math.random() * 2}s;animation-delay:${Math.random() * 0.6}s;transform:rotate(${Math.random() * 360}deg)`;
+      box.append(p);
+    }
+    document.body.append(box);
+    setTimeout(() => box.remove(), 5000);
+  }
+
+  // Shared waiting card: shown until a second player sits down.
+  function waitingCard(st, title = "Ready to play!") {
+    return `<div class="card"><h2>${esc(title)}</h2><p>Tell your robot friend to join this room:</p><div class="big-code">${esc(st.room)}</div><p>Or say: “Join room ${esc(st.room.replace("-", " "))}”</p></div>`;
+  }
+
+  // Shared finish card. Returns true while the game is finished (so the caller can stop).
+  function finish(st, { onAgain, wonText, lostText, drawText }) {
+    const over = st.status === "finished";
+    const prevStatus = lastStatus;
+    lastStatus = st.status;
+    if (!over) { $(".overlay.finish-o")?.remove(); return false; }
+    const opp = st.players[1 - seat];
+    const oppName = opp?.name || "your friend";
+    const draw = !st.winner;
+    const won = st.winner?.seat === seat;
+    banner(draw ? "It's a draw!" : won ? "You won! 🎉" : `${oppName} won this time`, won);
+    if (!$(".overlay.finish-o")) {
+      const o = overlay(`<div class="card finish"><h2>${draw ? "It's a draw!" : won ? "You won! 🎉" : "Good game!"}</h2>
+        <p>${esc(draw ? drawText : won ? wonText : lostText)}</p>
+        <button class="btn" data-a="again">Play again</button><button class="btn soft" data-a="home">Home</button>
+        <button class="link-btn" data-a="look">Look at the board</button></div>
+        <button class="btn soft small peek-btn" data-a="show">Show result</button>`, "finish-o");
+      o.querySelector('[data-a="again"]').onclick = () => { sfx.tap(); onAgain(); };
+      o.querySelector('[data-a="home"]').onclick = () => (location.hash = "#/");
+      o.querySelector('[data-a="look"]').onclick = () => o.classList.add("peek");
+      o.querySelector('[data-a="show"]').onclick = () => o.classList.remove("peek");
+      // Celebrate only when the game ends while we're watching, not when reopening a finished room.
+      if (prevStatus && prevStatus !== "finished") { draw ? sfx.place() : won ? (sfx.win(), confetti()) : sfx.lose(); }
+    }
+    return true;
+  }
+
+  return {
+    root, $, renderChrome, banner, overlay, confetti, waitingCard, finish,
+    destroy() { clearTimeout(bubbleTimer); clearTimeout(talkTimer); topMid.innerHTML = ""; },
+  };
+}

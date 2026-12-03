@@ -1,7 +1,7 @@
 // Battleships UI. The server is authoritative; this file only renders state and sends moves.
 import { FLEET, SIZE, ROWS, shipCells, randomFleet, cellName } from "../../shared/games/battleships.js";
 import { Live } from "../net.js";
-import { avatarSVG } from "../avatar.js";
+import { createTable } from "../table.js";
 import { sfx } from "../sound.js";
 
 const COLORS = {
@@ -98,81 +98,15 @@ function setPegs(board, shots, fresh) {
 const shipPos = (s) => ({ id: s.id, r: s.row ?? s.r, c: s.col ?? s.c, dir: s.dir, size: s.size });
 
 export function mountBattleships({ app, topMid, code, token, initial, toast, h, esc }) {
-  const root = h(`<section class="room">
-    <aside class="side">
-      <div class="friend card"><div class="avatar"></div><div class="who"><div class="name"></div><div class="status"><span class="dot"></span><span class="st"></span></div></div></div>
-      <div class="bubble hidden" aria-live="polite"></div>
-      <div class="side-main"></div>
-    </aside>
-    <div class="stage">
-      <div class="banner" aria-live="polite"></div>
-      <div class="board-wrap" style="position:relative"></div>
-    </div></section>`);
-  app.replaceChildren(root);
-  const $ = (s) => root.querySelector(s);
+  const seat = initial.you?.seat;
+  const table = createTable({ app, topMid, h, esc, seat, gameClass: "game-battleships" });
+  const { $, banner, overlay } = table;
   const big = makeBoard(h);
   const small = makeBoard(h, { small: true, buttons: false });
   $(".board-wrap").append(big.el);
 
   let state = null, prev = null, mode = null, pending = false;
   let place = { ships: randomFleet(), sel: null };
-  const shownSpeech = new Set();
-  let bubbleTimer = null;
-  const seat = initial.you?.seat;
-
-  // ---------- speech bubbles (only agents can make these) ----------
-  function showSpeech(st) {
-    const opp = 1 - seat;
-    const latest = st.speech.filter((b) => b.seat === opp && !shownSpeech.has(b.id));
-    st.speech.forEach((b) => shownSpeech.add(b.id));
-    const b = latest.at(-1);
-    if (!b) return;
-    if (!prev && Date.now() - b.at > 20000) return; // stale on first load
-    const el = $(".bubble");
-    el.classList.remove("hidden", "quiet");
-    el.textContent = b.text; // textContent: never HTML
-    el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
-    const av = $(".friend .avatar");
-    av.classList.add("talking");
-    setTimeout(() => av.classList.remove("talking"), Math.min(400 + b.text.length * 45, 3500));
-    sfx.pop();
-    clearTimeout(bubbleTimer);
-    bubbleTimer = setTimeout(() => el.classList.add("hidden"), 6000 + b.text.length * 60);
-  }
-
-  // ---------- header + friend card ----------
-  function renderChrome(st) {
-    const opp = st.players[1 - seat];
-    const me = st.players[seat];
-    topMid.innerHTML = `<span class="code-chip">Room <b>${esc(st.room)}</b>${opp ? `<span class="score">${esc(me.name)} ${me.score} · ${opp.score} ${esc(opp.name)}</span>` : ""}</span>`;
-    const av = $(".friend .avatar");
-    const key = opp ? `${opp.name}|${opp.color}|${opp.kind}` : "empty";
-    if (av.dataset.key !== key) { av.innerHTML = avatarSVG(opp); av.dataset.key = key; }
-    av.classList.toggle("empty", !opp);
-    av.classList.toggle("thinking", !!opp && st.status === "playing" && !st.your_turn && st.phase === "playing");
-    $(".friend .name").textContent = opp ? opp.name : "Waiting for a friend";
-    $(".friend .dot").classList.toggle("on", !!opp?.connected);
-    $(".friend .st").textContent = !opp ? `Room code ${st.room}` : opp.kind === "bot" ? "Practice friend" : opp.connected ? "At the table" : "Away";
-    if (!opp && $(".bubble").classList.contains("hidden")) {
-      const b = $(".bubble");
-      b.classList.remove("hidden"); b.classList.add("quiet");
-      b.textContent = `Tell your robot friend: “Join room ${st.room.replace("-", " ")}”`;
-    } else if (opp && $(".bubble").classList.contains("quiet")) $(".bubble").classList.add("hidden");
-  }
-
-  function banner(text, go = false, thinking = false) {
-    const b = $(".banner");
-    b.classList.toggle("go", go);
-    b.innerHTML = esc(text) + (thinking ? ' <span class="dots"><i></i><i></i><i></i></span>' : "");
-  }
-
-  function overlay(html) {
-    $(".board-wrap .overlay")?.remove();
-    if (!html) return null;
-    const o = h(`<div class="overlay">${html}</div>`);
-    $(".board-wrap").append(o);
-    return o;
-  }
 
   // ---------- placement ----------
   const occupiedBy = (ships, skipId) => {
@@ -273,24 +207,15 @@ export function mountBattleships({ app, topMid, code, token, initial, toast, h, 
     // banner + overlays
     const last = st.last_move;
     const lastMine = last?.type === "fire" && last.seat === seat;
-    if (st.status === "finished") {
-      const won = st.winner?.seat === seat;
-      banner(won ? "You won! 🎉" : `${oppName} won this time`, won);
-      if (!$(".overlay.finish-o")) {
-        const o = overlay(`<div class="card finish"><h2>${won ? "You won! 🎉" : "Good game!"}</h2>
-          <p>${won ? `You sank all of ${esc(oppName)}'s ships.` : `${esc(oppName)} found all your ships. You sank ${b.enemy_sunk.length} of theirs!`}</p>
-          <button class="btn" data-a="again">Play again</button><button class="btn soft" data-a="home">Home</button></div>`);
-        o.classList.add("finish-o");
-        o.querySelector('[data-a="again"]').onclick = () => { sfx.tap(); live.send({ type: "rematch" }); };
-        o.querySelector('[data-a="home"]').onclick = () => (location.hash = "#/");
-        if (prev && prev.status !== "finished") { won ? (sfx.win(), confetti()) : sfx.lose(); }
-      }
-      return;
-    }
-    $(".overlay.finish-o")?.remove();
+    if (table.finish(st, {
+      onAgain: () => live.send({ type: "rematch" }),
+      wonText: `You sank all of ${oppName}'s ships.`,
+      lostText: `${oppName} found all your ships. You sank ${b.enemy_sunk.length} of theirs!`,
+      drawText: "Nobody won this time.",
+    })) return;
     if (st.phase === "placing") {
       banner(opp ? `Waiting for ${oppName} to hide their ships` : "Waiting for a friend to join", false, true);
-      if (!opp) overlay(`<div class="card"><h2>Your fleet is ready!</h2><p>Tell your robot friend to join this room:</p><div class="big-code">${esc(st.room)}</div><p>Or say: “Join room ${esc(st.room.replace("-", " "))}”</p></div>`);
+      if (!opp) overlay(table.waitingCard(st, "Your fleet is ready!"));
       else overlay(`<div class="card"><h2>Ships hidden!</h2><p>${esc(oppName)} is hiding their ships…</p></div>`);
       return;
     }
@@ -305,25 +230,11 @@ export function mountBattleships({ app, topMid, code, token, initial, toast, h, 
   }
   const cap = (id) => FLEET.find((f) => f.id === id)?.name || "ship";
 
-  function confetti() {
-    const box = document.createElement("div");
-    box.className = "confetti";
-    const cols = ["#ff8f7a", "#ffd37a", "#8fdcb5", "#b9a4f0", "#8ec5ff"];
-    for (let i = 0; i < 40; i++) {
-      const p = document.createElement("i");
-      p.style.cssText = `left:${Math.random() * 100}%;background:${cols[i % 5]};animation-duration:${2.2 + Math.random() * 2}s;animation-delay:${Math.random() * 0.6}s;transform:rotate(${Math.random() * 360}deg)`;
-      box.append(p);
-    }
-    document.body.append(box);
-    setTimeout(() => box.remove(), 5000);
-  }
-
   // ---------- main render ----------
   function render(st) {
     state = st;
     if (st.round !== prev?.round) { prev = null; place = { ships: randomFleet(), sel: null }; }
-    renderChrome(st);
-    showSpeech(st);
+    table.renderChrome(st, { thinking: st.status === "playing" && st.phase === "playing" && !st.your_turn });
     const placing = st.phase === "placing" && !st.board.my_fleet_placed;
     const newMode = placing ? "place" : "play";
     if (newMode !== mode) { $(".side-main").innerHTML = ""; mode = newMode; overlay(null); }
@@ -370,5 +281,5 @@ export function mountBattleships({ app, topMid, code, token, initial, toast, h, 
   });
   render(initial);
 
-  return { destroy() { live.close(); clearTimeout(bubbleTimer); topMid.innerHTML = ""; } };
+  return { destroy() { live.close(); table.destroy(); } };
 }

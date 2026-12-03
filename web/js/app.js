@@ -2,10 +2,11 @@ import { HUMAN_PLAYERS, normalizeRoomCode } from "../shared/util.js";
 import { createRoom, joinRoom, savedToken, saveToken } from "./net.js";
 import { setSound, soundOn, sfx } from "./sound.js";
 import { mountBattleships } from "./games/battleships.js";
+import { mountChess } from "./games/chess.js";
 
 const app = document.getElementById("app");
 const topMid = document.getElementById("top-mid");
-const GAME_UIS = { battleships: mountBattleships };
+const GAME_UIS = { battleships: mountBattleships, chess: mountChess };
 let current = null; // active game UI (has .destroy)
 
 export const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
@@ -44,7 +45,7 @@ const ART = {
 };
 const CARDS = [
   { id: "battleships", title: "Battleships", live: true, blurb: "Hide your fleet, then take turns firing into each other's sea.", art: "sea" },
-  { id: "chess", title: "Chess", live: false, blurb: "Kings, queens and clever little pawns.", art: "chess" },
+  { id: "chess", title: "Chess", live: true, blurb: "Kings, queens and clever little pawns.", art: "chess" },
   { id: "word-tiles", title: "Word Tiles", live: false, blurb: "Build words from letter tiles on a shared board.", art: "words" },
 ];
 

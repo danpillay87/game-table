@@ -1,0 +1,66 @@
+// Shared helpers for the end-to-end tests: a tiny MCP client and a scripted "human"
+// that talks to the Worker exactly like the web UI does (REST + websocket).
+export const BASE = (process.env.BASE || "https://game-table.danpillay87.workers.dev").replace(/\/$/, "");
+export const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+export const assert = (cond, msg) => { if (!cond) { throw new Error("ASSERT: " + msg); } };
+
+// ---------- MCP client (Streamable HTTP, JSON responses) ----------
+let rpcId = 0;
+export async function rpc(method, params) {
+  const res = await fetch(`${BASE}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+  });
+  assert(res.ok, `${method} HTTP ${res.status}`);
+  const body = await res.json();
+  if (body.error) throw new Error(`${method}: ${body.error.message}`);
+  return body.result;
+}
+export async function tool(name, args) {
+  const r = await rpc("tools/call", { name, arguments: args });
+  return r.structuredContent ?? JSON.parse(r.content[0].text);
+}
+
+// ---------- scripted human (browser-equivalent) ----------
+export class Human {
+  constructor(game = "battleships") { this.game = game; this.state = null; this.errors = []; this.waiters = []; }
+  async create() {
+    const r = await (await fetch(`${BASE}/api/rooms`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game: this.game, name: "Otter" }),
+    })).json();
+    assert(r.ok && r.code && r.token, "human create room: " + JSON.stringify(r));
+    Object.assign(this, { code: r.code, token: r.token, seat: r.seat });
+    await this.connect();
+    return r;
+  }
+  async join(code) {
+    const r = await (await fetch(`${BASE}/api/rooms/${encodeURIComponent(code)}/join`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Fox" }),
+    })).json();
+    assert(r.ok && r.token, "human join room: " + JSON.stringify(r));
+    Object.assign(this, { code: r.code, token: r.token, seat: r.seat });
+    await this.connect();
+    return r;
+  }
+  connect() {
+    const wsUrl = BASE.replace(/^http/, "ws") + `/api/rooms/${this.code}/ws?token=${this.token}`;
+    this.ws = new WebSocket(wsUrl);
+    this.ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === "state") { this.state = m.state; this.waiters = this.waiters.filter((w) => !w(this.state)); }
+      if (m.type === "error") this.errors.push(m.message);
+    };
+    return new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = rej; });
+  }
+  until(pred, ms = 30000) {
+    if (this.state && pred(this.state)) return Promise.resolve(this.state);
+    return new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error("human timed out waiting")), ms);
+      this.waiters.push((s) => { if (pred(s)) { clearTimeout(t); res(s); return true; } return false; });
+    });
+  }
+  send(move) { this.ws.send(JSON.stringify({ type: "move", move })); }
+}

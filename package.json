@@ -7,8 +7,9 @@
     "dev:site": "node scripts/serve.mjs",
     "build:site": "node scripts/build-site.mjs",
     "deploy:worker": "wrangler deploy",
-    "test:e2e": "node tests/e2e-battleships.mjs",
-    "test:local": "BASE=http://127.0.0.1:8799 node tests/e2e-battleships.mjs"
+    "test:e2e": "node tests/e2e-battleships.mjs && node tests/e2e-chess.mjs",
+    "test:local": "BASE=http://127.0.0.1:8799 npm run test:e2e",
+    "test:rules": "node tests/rules.mjs"
   },
   "keywords": [],
   "author": "",
@@ -18,5 +19,8 @@
     "@fontsource-variable/fredoka": "^5.3.0",
     "wrangler": "^4.170.0"
   },
-  "private": true
+  "private": true,
+  "dependencies": {
+    "chess.js": "1.4.0"
+  }
 }

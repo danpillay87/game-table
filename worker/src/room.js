@@ -234,15 +234,16 @@ export class Room extends DurableObject {
       const line = this.game.botLine(event, seat === botSeat, Math.random);
       if (line) this.addSpeech(botSeat, line);
       if (this.game.isOver(this.data.gs)) {
-        this.addSpeech(botSeat, this.data.gs.winner === botSeat ? "That was fun! Want to play again?" : "You won! Brilliant playing!");
+        const w = this.data.gs.winner;
+        this.addSpeech(botSeat, w === null || w === undefined ? "A draw! Good game. Want to play again?" : w === botSeat ? "That was fun! Want to play again?" : "You won! Brilliant playing!");
       }
     }
   }
 
   finish() {
     const w = this.data.gs.winner;
-    if (w === 0 || w === 1) this.data.score[w]++;
-    this.pushEvent(w, "won the game");
+    if (w === 0 || w === 1) { this.data.score[w]++; this.pushEvent(w, "won the game"); }
+    else this.data.events.push({ seat: null, text: "The game ended in a draw", at: Date.now() });
   }
 
   pushEvent(seat, text) {

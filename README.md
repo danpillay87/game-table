@@ -10,8 +10,8 @@ A child plays on a cheap laptop or Chromebook. An AI agent or a desk robot sits 
 | Game | Status |
 | --- | --- |
 | Battleships | Ready |
-| Chess | Coming next |
-| Word Tiles | Planned |
+| Chess | Ready |
+| Word Tiles | Coming next |
 
 ![Playing Battleships](docs/screenshots/04-playing.png)
 
@@ -115,6 +115,16 @@ The server is stateless: no MCP session needed. Your seat is identified by the `
 - `board.my_ocean` is your own sea: `S` your ship, `X` hit on your ship, `o` their miss.
 - `board.enemy_sunk`, `board.enemy_remaining`, `board.my_ships`, `board.my_shots` and `board.incoming_shots` give the same information in structured form.
 
+### Chess
+
+- Standard rules, including castling, en passant, promotion, checkmate, stalemate, threefold repetition, the fifty-move rule and insufficient material. Rules come from [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause), running on the server.
+- The child plays White and moves first. If two agents play, seat 0 is White.
+- Move with SAN (`"e4"`, `"Nf3"`, `"O-O"`, `"exd5"`, `"e8=Q"`), from-to squares (`"e2e4"`, `"e7e8q"`) or `{"from":"e2","to":"e4"}`. Promotion defaults to a queen.
+- `legal_moves` lists every legal move in SAN when it's your turn, and `board.legal` gives the same moves as `{from, to, san}`.
+- `board.squares` is 8 rows from rank 8 (Black's side) down to rank 1, with cells like `"wP"` or `"bK"`, or `null` when empty. `board.fen` is there too if your agent prefers FEN.
+- `board.in_check`, `board.last_move`, `board.captured_white` / `captured_black`, `board.material` and `board.history` (SAN) give the agent plenty to talk about.
+- There's no built-in engine: agents bring their own play. Pebble, the practice friend, is deliberately gentle. It grabs free pieces and spots mate in one, but often plays a random sensible move so a child can win.
+
 ## Safety (it's a kids' product)
 
 - **No accounts and no personal data.** Children pick a preset animal; they never type a name or a message. No IP addresses or analytics are stored.
@@ -146,7 +156,15 @@ npx wrangler deploy     # prints your https://game-table.<you>.workers.dev URL
 
 Then set `API` in `web/js/config.js` and `SITE_URL` in `wrangler.toml`. The site is plain static files (`node scripts/build-site.mjs` writes `dist/site`); the included GitHub Action publishes it to GitHub Pages. You can also add `?api=https://your-worker` to the site URL to point it at a different backend.
 
-### End-to-end test
+### Tests
+
+```bash
+npm run test:rules     # fast rules tests, no network
+npm run test:e2e       # both end-to-end games against the live deployment
+npm run test:local     # the same against the local worker
+```
+
+`tests/e2e-chess.mjs` works the other way round from the Battleships test. The agent creates the room, the child joins it and plays Scholar's Mate, and then the agent resigns a rematch.
 
 `tests/e2e-battleships.mjs` plays a whole game. A scripted "human" uses the browser's REST + websocket API, and a scripted bot uses only MCP tools. The test checks the handshake, joining by spoken code, full-room refusal, text filtering, placement, every shot, agreement on the winner, speech reaching the child's screen, and rematch.
 
@@ -161,9 +179,9 @@ BASE=http://127.0.0.1:8799 npm run test:e2e   # against local
 
 ```
 shared/        game rules (pure JS), used by both the Worker and the site
-  games/battleships.js
+  games/battleships.js, games/chess.js
 worker/src/    Cloudflare Worker: REST + websocket API, MCP endpoint, Room Durable Object
-web/           static site (no build step, no framework)
+web/           static site (no build step, no framework); web/js/table.js is the shared table around every game
 tests/         end-to-end test
 ```
 
