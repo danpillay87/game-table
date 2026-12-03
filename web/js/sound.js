@@ -53,4 +53,5 @@ export const sfx = {
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, { type: "triangle", delay: i * 0.12, gain: 0.15 })),
   lose: () => [392, 349, 330].forEach((f, i) => tone(f, 0.3, { delay: i * 0.16, gain: 0.12 })),
   place: () => tone(330, 0.1, { type: "triangle", gain: 0.14, slide: 1.5 }),
+  clack: () => { noise(0.05, { from: 5000, to: 1800, gain: 0.22 }); tone(1100, 0.05, { type: "square", gain: 0.03 }); },
 };

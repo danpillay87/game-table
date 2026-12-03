@@ -77,6 +77,10 @@ export default {
     if (m && request.method === "GET") {
       return json(await api.call(decodeURIComponent(m[1]), (r) => r.getState(url.searchParams.get("token"))));
     }
+    m = path.match(/^\/api\/rooms\/([^/]+)\/ideas$/);
+    if (m && request.method === "GET") {
+      return json(await api.call(decodeURIComponent(m[1]), (r) => r.ideas(url.searchParams.get("token"), { max: 60, maxLen: 6 })));
+    }
     m = path.match(/^\/api\/rooms\/([^/]+)\/ws$/);
     if (m) {
       const code = normalizeRoomCode(decodeURIComponent(m[1]));

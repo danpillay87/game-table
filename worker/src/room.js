@@ -1,6 +1,8 @@
 // One Durable Object per room. Holds game state, seats, speech bubbles and websockets.
 import { DurableObject } from "cloudflare:workers";
 import { GAMES } from "../../shared/games/index.js";
+import { dict } from "./dict.js";
+import { VALUES as TILE_VALUES } from "../../shared/games/wordtiles.js";
 import { HUMAN_PLAYERS, AGENT_COLORS, cleanText, cleanName, makeToken, SAY_MAX } from "../../shared/util.js";
 
 const IDLE_MS = 2 * 60 * 60 * 1000; // rooms vanish after 2 hours without activity
@@ -157,6 +159,18 @@ export class Room extends DurableObject {
     return { ok: true, state: this.viewFor(seat) };
   }
 
+  // Word Tiles helper: words you could make from your own letters (never the other player's).
+  async ideas(token, { contains = "", max = 30, maxLen = 11 } = {}) {
+    if (!this.data) return { error: "No room with that code." };
+    const seat = this.seatOf(token);
+    if (seat === null) return { error: "You're not seated in this room." };
+    if (this.data.game !== "word-tiles") return { error: "word_helper is for Word Tiles." };
+    this.touchAgent(seat);
+    const rack = this.data.gs.racks[seat].join("");
+    const words = dict.find(rack, { contains, max: Math.min(Math.max(1, max), 60), values: TILE_VALUES, maxLen });
+    return { ok: true, letters: rack, contains: contains.toUpperCase(), words };
+  }
+
   // Long-poll: resolves when it's this seat's turn, the game ends, or timeout.
   async waitForTurn(token, timeoutMs) {
     if (!this.data) return { error: "No room with that code." };
@@ -212,7 +226,7 @@ export class Room extends DurableObject {
     const seats = this.data.seats;
     // Humans go first: it's their game night.
     const humanSeat = seats.findIndex((s) => s && s.kind === "human");
-    return { full: seats.every(Boolean), firstSeat: humanSeat === -1 ? 0 : humanSeat, rng: Math.random };
+    return { full: seats.every(Boolean), firstSeat: humanSeat === -1 ? 0 : humanSeat, rng: Math.random, dict };
   }
 
   maybeStart() {
@@ -266,7 +280,7 @@ export class Room extends DurableObject {
     this.botTimer = setTimeout(async () => {
       this.botTimer = null;
       if (!this.data || !this.game.needsAction(this.data.gs, botSeat)) return;
-      const mv = this.game.botMove(this.data.gs, botSeat, Math.random);
+      const mv = this.game.botMove(this.data.gs, botSeat, Math.random, this.ctx_());
       const res = this.game.applyMove(this.data.gs, botSeat, mv, this.ctx_());
       if (!res.error) {
         this.afterMove(botSeat, res.event);

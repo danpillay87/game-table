@@ -2,6 +2,8 @@
 // Spec: https://modelcontextprotocol.io/specification (2025-06-18 / 2025-03-26 compatible)
 import { GAMES, CATALOGUE } from "../../shared/games/index.js";
 import { SAY_MAX } from "../../shared/util.js";
+import { find as findWords } from "./dict.js";
+import { VALUES as TILE_VALUES } from "../../shared/games/wordtiles.js";
 
 const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -66,7 +68,7 @@ export const TOOLS = [
   },
   {
     name: "make_move",
-    description: 'Make your move. Battleships: "random" (or a placement list) to place your fleet, then a cell like "B7" to fire.',
+    description: 'Make your move. Battleships: "random" or a placement, then a cell like "B7". Chess: "e4", "Nf3" or "e2e4". Word Tiles: "CAT at F5 across", "swap QX" or "pass".',
     inputSchema: {
       type: "object",
       properties: {
@@ -85,6 +87,20 @@ export const TOOLS = [
       properties: { code: codeProp, token: tokenProp, text: { type: "string", maxLength: SAY_MAX } },
       required: ["code", "token", "text"],
     },
+  },
+  {
+    name: "word_helper",
+    description: "Word Tiles helper: list words you can make. Pass code+token to use your own rack, or letters (use ? for a star tile). Optional contains = letters already on the board that the word must use. Points are base tile points, before bonus squares.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: codeProp, token: tokenProp,
+        letters: { type: "string", description: "Your letters, e.g. CATSERO or CATS?RO. Not needed if you pass code+token." },
+        contains: { type: "string", description: "Letters from the board the word must include, e.g. X." },
+        max: { type: "number", default: 30 },
+      },
+    },
+    annotations: { readOnlyHint: true },
   },
   {
     name: "resign",
@@ -164,6 +180,12 @@ async function callTool(name, a, api) {
     case "make_move": return api.call(a.code, (r) => r.move(a.token, a.move));
     case "say": return api.call(a.code, (r) => r.say(a.token, a.text));
     case "resign": return api.call(a.code, (r) => r.resign(a.token));
+    case "word_helper": {
+      if (a.code && a.token && !a.letters) return api.call(a.code, (r) => r.ideas(a.token, { contains: a.contains || "", max: Number(a.max) || 30 }));
+      const letters = String(a.letters || "").toUpperCase().replace(/[^A-Z?*]/g, "").slice(0, 12);
+      if (!letters) return { error: "Pass letters (like CATSERO), or code and token to use your rack." };
+      return { letters, contains: String(a.contains || "").toUpperCase(), words: findWords(letters, { contains: String(a.contains || "").replace(/[^A-Za-z]/g, "").slice(0, 4), max: Math.min(Number(a.max) || 30, 60), values: TILE_VALUES }) };
+    }
     case "rematch": return api.call(a.code, (r) => r.rematch(a.token));
     default: return { error: `Unknown tool ${name}` };
   }

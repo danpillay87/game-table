@@ -171,7 +171,7 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 /* ---------- room layout ---------- */
 .room {
   height: calc(100vh - var(--top-h));
-  min-height: 680px;
+  min-height: 600px;
   display: grid; grid-template-columns: 360px 1fr; gap: 22px;
   padding: 4px 26px 20px;
   max-width: 1400px; margin: 0 auto;

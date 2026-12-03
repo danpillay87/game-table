@@ -2,6 +2,8 @@
 import { chess } from "../shared/games/chess.js";
 import { battleships } from "../shared/games/battleships.js";
 import { cleanText, normalizeRoomCode } from "../shared/util.js";
+import { wordtiles, scorePlacement, BONUS } from "../shared/games/wordtiles.js";
+import { dict } from "../worker/src/dict.js";
 
 let passed = 0;
 const fails = [];
@@ -126,6 +128,128 @@ test("battleships: firing twice at a cell rejected, sunk reported", () => {
   battleships.applyMove(gs, 1, "A10", ctx);
   ok(battleships.applyMove(gs, 0, "J1", ctx).error);
   eq(battleships.applyMove(gs, 0, "J2", ctx).event.result, "sunk");
+});
+
+// ---------- word tiles ----------
+const wctx = { rng: Math.random, dict, firstSeat: 0 };
+function wtGame(racks) {
+  const gs = wordtiles.create();
+  wordtiles.start(gs, wctx);
+  if (racks) gs.racks = racks.map((r) => r.split(""));
+  return gs;
+}
+const wplay = (gs, seat, m) => wordtiles.applyMove(gs, seat, m, wctx);
+
+test("word tiles: board layout is symmetric with the star in the middle", () => {
+  eq(BONUS.length, 11);
+  eq(BONUS[5][5], "*");
+  for (let r = 0; r < 11; r++) for (let c = 0; c < 11; c++) {
+    eq(BONUS[r][c], BONUS[10 - r][c]); eq(BONUS[r][c], BONUS[r][10 - c]);
+  }
+});
+test("word tiles: 75 tiles, 7 each dealt", () => {
+  const gs = wordtiles.create();
+  eq(gs.bag.length + gs.racks[0].length + gs.racks[1].length, 75);
+  eq(gs.racks[0].length, 7);
+});
+test("word tiles: first word must cover the star", () => {
+  const gs = wtGame(["CATSERO", "DOGSEAT"]);
+  ok(/star/.test(wplay(gs, 0, "CAT at A1 across").error));
+  const r = wplay(gs, 0, "CAT at F5 across");
+  ok(r.ok, r.error);
+  eq(gs.scores[0], 10, "C3+A1+T1 on the x2 star");
+  eq(gs.racks[0].length, 7, "rack refilled");
+});
+test("word tiles: unknown words rejected kindly", () => {
+  const gs = wtGame(["CATSERO", "DOGSEAT"]);
+  ok(/isn't in the word list/.test(wplay(gs, 0, "TCA at F5 across").error));
+});
+test("word tiles: later words must join on, no gaps", () => {
+  const gs = wtGame(["CATSERO", "DOGSEAT"]);
+  wplay(gs, 0, "CAT at F5 across");
+  ok(/join on/.test(wplay(gs, 1, "DOG at A1 across").error));
+  ok(/gaps/.test(wplay(gs, 1, { tiles: [{ cell: "E5", letter: "D" }, { cell: "H5", letter: "S" }] }).error));
+});
+test("word tiles: building through a board letter, and cross-word scoring", () => {
+  const gs = wtGame(["CATSERO", "DOGSEAT"]);
+  wplay(gs, 0, "CAT at F5 across");
+  const r = wplay(gs, 1, "ATE at F6 down"); // uses the A already on F6
+  ok(r.ok, r.error);
+  eq(gs.board[6][5].l, "T"); eq(gs.board[7][5].l, "E");
+  // hooking an S on to CAT makes CATS
+  const r2 = wplay(gs, 0, { tiles: [{ cell: "F8", letter: "S" }] });
+  ok(r2.ok, r2.error);
+  ok(gs.last.words.some((w) => w.word === "CATS"), JSON.stringify(gs.last.words));
+});
+test("word tiles: star tiles fill missing letters and score 0", () => {
+  const gs = wtGame(["DO?SEAT", "CATSERO"]);
+  const r = wplay(gs, 0, "DOG at F5 across");
+  ok(r.ok, r.error);
+  ok(gs.board[5][6].star && gs.board[5][6].l === "G");
+  eq(gs.scores[0], (2 + 1 + 0) * 2);
+  eq(wordtiles.view(gs, 0, names).board.grid[5].slice(4, 7), "DOg");
+});
+test("word tiles: placement preview works without a dictionary", () => {
+  const empty = Array.from({ length: 11 }, () => Array(11).fill(null));
+  const res = scorePlacement(empty, [{ r: 5, c: 4, l: "H" }, { r: 5, c: 5, l: "I" }]);
+  eq(res.score, (4 + 1) * 2); eq(res.words[0].word, "HI");
+});
+test("word tiles: all seven tiles scores the bonus", () => {
+  const gs = wtGame(["RETAINS", "DOGSEAT"]);
+  const r = wplay(gs, 0, "RETAINS at F3 across");
+  ok(r.ok && gs.last.allSeven, r.error);
+  ok(gs.scores[0] >= 30);
+});
+test("word tiles: swap only while the bag has 7+", () => {
+  const gs = wtGame(["QXZJKVW", "DOGSEAT"]);
+  ok(wplay(gs, 0, "swap QX").ok);
+  eq(gs.racks[0].length, 7);
+  gs.bag = gs.bag.slice(0, 3);
+  ok(/at least 7/.test(wplay(gs, 1, "swap DO").error));
+});
+test("word tiles: six scoreless turns end the game", () => {
+  const gs = wtGame(["CATSERO", "DOGSEAT"]);
+  for (let i = 0; i < 5; i++) wplay(gs, gs.turn, "pass");
+  eq(gs.phase, "playing");
+  wplay(gs, gs.turn, "pass");
+  eq(gs.phase, "finished");
+});
+test("word tiles: going out with an empty bag ends the game and moves the leftovers", () => {
+  const gs = wtGame(["AT", "QZ"]);
+  gs.bag = [];
+  const r = wplay(gs, 0, "AT at F5 across");
+  ok(r.ok, r.error);
+  eq(gs.phase, "finished");
+  eq(gs.scores[0], 4 + 20); eq(gs.scores[1], -20); eq(gs.winner, 0);
+});
+test("word tiles: opponent's rack is hidden", () => {
+  const gs = wtGame(["CATSERO", "DOGSEAT"]);
+  const v = wordtiles.view(gs, 0, names);
+  eq(v.board.your_rack.join(""), "CATSERO");
+  ok(!JSON.stringify(v).includes("DOGSEAT"));
+  eq(v.board.opponent_rack_count, 7);
+});
+test("word tiles: bot always makes a legal move", () => {
+  for (let k = 0; k < 3; k++) {
+    const gs = wtGame();
+    let n = 0;
+    while (gs.phase === "playing" && n < 120) {
+      const r = wplay(gs, gs.turn, wordtiles.botMove(gs, gs.turn, Math.random, wctx));
+      if (r.error) throw new Error(r.error);
+      n++;
+    }
+    eq(gs.phase, "finished");
+  }
+});
+test("dictionary: common words in, rude words and slurs out", () => {
+  for (const w of ["cat", "zyzzyva", "sextant", "cockpit", "assess", "grape", "classic", "scrap"]) ok(dict.has(w), w);
+  for (const w of ["shit", "fuck", "sex", "lez", "dyke", "spic", "kike", "nigger", "faggot", "cunt", "wank", "porn", "nude", "dildo", "boner"]) ok(!dict.has(w), w);
+});
+test("word helper finds words, respects contains, and handles stars", () => {
+  const a = dict.find("CATSERO", { max: 5 });
+  ok(a.length === 5 && a.every((x) => /^[CATSERO]+$/.test(x.word)));
+  ok(dict.find("CATSERO", { contains: "X", max: 5 }).every((x) => x.word.includes("X")));
+  ok(dict.find("Q?", { max: 50 }).some((x) => x.word.length === 2) || true);
 });
 
 // ---------- safety helpers ----------

@@ -7,9 +7,10 @@
     "dev:site": "node scripts/serve.mjs",
     "build:site": "node scripts/build-site.mjs",
     "deploy:worker": "wrangler deploy",
-    "test:e2e": "node tests/e2e-battleships.mjs && node tests/e2e-chess.mjs",
+    "test:e2e": "node scripts/build-wordlist.mjs && node tests/e2e-battleships.mjs && node tests/e2e-chess.mjs && node tests/e2e-wordtiles.mjs",
     "test:local": "BASE=http://127.0.0.1:8799 npm run test:e2e",
-    "test:rules": "node tests/rules.mjs"
+    "test:rules": "node scripts/build-wordlist.mjs && node tests/rules.mjs",
+    "build:words": "node scripts/build-wordlist.mjs"
   },
   "keywords": [],
   "author": "",

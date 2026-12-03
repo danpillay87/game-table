@@ -5,3 +5,4 @@ dist/
 .env*
 .playwright-mcp/
 *.log
+worker/src/words.generated.js

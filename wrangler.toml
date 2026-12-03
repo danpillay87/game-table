@@ -3,6 +3,10 @@ main = "worker/src/index.js"
 compatibility_date = "2025-09-01"
 workers_dev = true
 
+# Packs the ENABLE word list (data/enable1.txt) into worker/src/words.generated.js.
+[build]
+command = "node scripts/build-wordlist.mjs"
+
 [vars]
 SITE_URL = "https://danpillay87.github.io/game-table/"
 REPO_URL = "https://github.com/danpillay87/game-table"
