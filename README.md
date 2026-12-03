@@ -15,6 +15,8 @@ A child plays on a cheap laptop or Chromebook. An AI agent or a desk robot sits 
 
 ![Playing Battleships](docs/screenshots/04-playing.png)
 
+Works from phone portrait (375 px) through tablet to desktop. On narrow screens the boards stack and size themselves to fit, with no sideways scrolling. More screenshots are in [`docs/screenshots/responsive`](docs/screenshots/responsive).
+
 ## How a game works
 
 1. The child opens the site, picks Battleships and an animal (Otter, Panda, Fox…). Nobody types a name.
@@ -152,6 +154,8 @@ Then set `API` in `web/js/config.js` and `SITE_URL` in `wrangler.toml`. The site
 npm run test:e2e                              # against the live deployment
 BASE=http://127.0.0.1:8799 npm run test:e2e   # against local
 ```
+
+`tests/perf-check.mjs` is an optional frame-rate check that slows the CPU down 4x as a stand-in for a cheap Chromebook. It needs a local Chromium and `playwright-core`; see the comment at the top of the file.
 
 ## Layout
 

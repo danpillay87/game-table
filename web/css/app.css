@@ -144,7 +144,7 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 /* ---------- modal / setup sheet ---------- */
 .scrim { position: fixed; inset: 0; background: rgba(61, 53, 83, 0.28); display: grid; place-items: center; z-index: 30; animation: fade 0.25s ease; }
 @keyframes fade { from { opacity: 0; } }
-.sheet { width: min(760px, 92vw); padding: 30px 34px 34px; text-align: center; animation: rise 0.45s var(--ease-spring); }
+.sheet { width: min(760px, calc(100% - 24px)); padding: 30px 34px 34px; text-align: center; animation: rise 0.45s var(--ease-spring); }
 @keyframes rise { from { transform: translateY(40px) scale(0.96); opacity: 0; } }
 .sheet h2 { margin: 0 0 6px; font-size: 34px; font-weight: 600; }
 .sheet p.sub { margin: 0 0 22px; color: var(--ink-soft); font-size: 19px; }
@@ -358,29 +358,6 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 .confetti i { position: absolute; top: -20px; width: 12px; height: 16px; border-radius: 4px; animation: fall linear forwards; }
 @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
 
-/* ---------- responsive ---------- */
-@media (max-height: 740px) {
-  .board { --cell: 45px; }
-  .board.small { --cell: 22px; }
-  .room { min-height: 0; }
-  .friend .avatar { width: 76px; height: 76px; }
-}
-@media (max-width: 1100px) {
-  .room { grid-template-columns: 1fr; height: auto; }
-  .games { grid-template-columns: 1fr; }
-  .side { flex-direction: row; flex-wrap: wrap; }
-  .side > * { flex: 1 1 300px; }
-}
-@media (max-width: 620px) {
-  .board { --cell: 28px; --gap: 2px; }
-  .hero h1 { font-size: 40px; }
-  .players { grid-template-columns: repeat(4, 1fr); }
-  .choices { grid-template-columns: 1fr; }
-}
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
-}
-
 /* ship placement on the grid, driven by --r/--c/--n custom properties */
 .ship {
   left: calc(var(--c) * (var(--cell) + var(--gap)));
@@ -407,3 +384,89 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 .join-row .btn { width: auto; min-width: 200px; }
 .ship { padding: 1px; }
 .ship.lifted svg { filter: drop-shadow(0 0 5px #fff) drop-shadow(0 10px 6px rgba(30, 80, 100, 0.3)); }
+
+/* ---------- responsive ---------- */
+/* Fluid boards: desktop sizes the cells from whichever of width or height runs out first. */
+/* Cells size from the container width (cqi), not 100vw, so scrollbars never cause clipping. */
+.room, .stage { container-type: inline-size; }
+.stage { width: 100%; }
+.board { --cell: clamp(26px, min((100cqi - 100px) / 10, (100vh - 274px) / 10), 64px); }
+.board.small { --cell: clamp(20px, (100vh - 520px) / 10, 25px); }
+.games { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.game-card .art { height: clamp(150px, 26vw, 230px); }
+
+@media (max-height: 740px) and (min-width: 1100px) {
+  .friend .avatar { width: 76px; height: 76px; }
+}
+
+/* Tablet and phone: one column. Friend, bubble, banner, their sea, then your sea. */
+@media (max-width: 1099px) {
+  .room { display: flex; flex-direction: column; align-items: stretch; height: auto; min-height: 0;
+    max-width: 760px; gap: 14px; padding: 4px 16px 28px; }
+  .side, .stage { display: contents; }
+  .friend { order: 1; }
+  .bubble { order: 2; }
+  .banner { order: 3; align-self: center; text-align: center; justify-content: center; font-size: clamp(17px, 4.4vw, 23px); padding: 10px 20px; }
+  .board-wrap { order: 4; align-self: center; max-width: 100%; }
+  .side-main { order: 5; }
+  .board { --cell: clamp(22px, (100cqi - 96px) / 10, 56px); transform: none; }
+  .board.shake { animation: shakeflat 0.45s ease; }
+  .board.small { --cell: clamp(18px, (100cqi - 104px) / 10, 34px); }
+  .mine { display: flex; flex-direction: column; align-items: center; }
+  .mine .board-title { align-self: stretch; }
+  .ship-list { flex-direction: row; flex-wrap: wrap; }
+  .ship-pick { flex: 1 1 150px; }
+  .overlay { border-radius: 20px; }
+}
+
+/* Phone */
+@media (max-width: 620px) {
+  .top { padding: 0 12px; gap: 8px; }
+  .brand span { display: none; }
+  .code-chip { font-size: 15px; padding: 6px 8px 6px 14px; gap: 8px; }
+  .code-chip b { font-size: 17px; letter-spacing: 1px; }
+  .lobby { padding: 8px 14px 30px; }
+  .hero h1 { font-size: 38px; }
+  .hero p { font-size: 18px; margin-bottom: 20px; }
+  .games { gap: 18px; }
+  .game-card h2 { font-size: 26px; }
+  .room { padding: 2px 10px 24px; gap: 12px; }
+  .board { --gap: 3px; --cell: clamp(20px, (100cqi - 68px) / 10, 40px); padding: 8px 10px 10px 8px; border-radius: 20px;
+    box-shadow: 0 8px 0 -2px #e3cfdc, 0 20px 34px -22px rgba(73, 52, 110, 0.5); }
+  .board .grid-area { grid-template-columns: 16px auto; grid-template-rows: 16px auto; gap: 3px; }
+  .col-labels, .row-labels { font-size: 12px; }
+  .cell { border-radius: 7px; }
+  .sea { border-radius: 12px; }
+  .friend { padding: 12px 14px; }
+  .friend .avatar { width: 64px; height: 64px; }
+  .friend .name { font-size: 21px; }
+  .bubble { font-size: 18px; padding: 12px 16px; min-height: 0; }
+  .tray { padding: 14px; }
+  .ship-pick { flex: 1 1 130px; font-size: 16px; }
+  .ship-pick .mini { height: 20px; }
+  .overlay .card { padding: 20px 18px; width: min(460px, 92%); }
+  .overlay h2 { font-size: 24px; }
+  .overlay p { font-size: 16px; }
+  .finish h2 { font-size: 30px; }
+  .big-code { font-size: clamp(26px, 9vw, 40px); letter-spacing: 2px; padding: 8px 14px; }
+  .overlay .btn + .btn { margin-left: 0; margin-top: 12px; }
+  .overlay .btn { width: 100%; }
+  .sheet { padding: 22px 16px 22px; max-height: 92vh; overflow-y: auto; }
+  .sheet h2 { font-size: 26px; }
+  .sheet p.sub { font-size: 17px; margin-bottom: 14px; }
+  .players { gap: 8px; margin-bottom: 18px; }
+  .player-pick { font-size: 14px; padding: 8px 2px; border-radius: 18px; }
+  .player-pick .face { width: 50px; height: 50px; font-size: 32px; }
+  .choices { grid-template-columns: 1fr; gap: 14px; }
+  .join-row { flex-wrap: wrap; }
+  .join-row .code-input { min-width: 0; flex: 1 1 100%; }
+  .join-row .btn { flex: 1 1 100%; min-width: 0; }
+  .isle { display: none; }
+}
+@media (max-width: 420px) {
+  .code-chip .score { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
