@@ -8,7 +8,7 @@ async function main() {
   log("Target:", BASE);
   const kid = new Human("battleships");
   await kid.create();
-  const py = spawn(process.env.PYTHON || "python", ["robots/game_table.py", "--base", BASE, "demo", kid.code, "--name", "Pybot"], { stdio: ["ignore", "pipe", "pipe"] });
+  const py = spawn(process.env.PYTHON || "python", ["robots/game_table.py", "--base", BASE, "demo", kid.code, "--name", "Pybot"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONUNBUFFERED: "1" } });
   let out = "";
   py.stdout.on("data", (d) => (out += d));
   py.stderr.on("data", (d) => (out += d));

@@ -129,8 +129,18 @@ class GameTable:
         now = self.call("get_state")
         if now.get("ok"):
             yield describe([], now["state"])
+        failures = 0
         while True:
-            r = self.call("wait_for_update", since=self.version, timeout_seconds=poll_seconds)
+            try:
+                r = self.call("wait_for_update", since=self.version, timeout_seconds=poll_seconds)
+                failures = 0
+            except (OSError, ValueError) as e:  # network blip (URLError, timeout, reset): keep the robot going
+                failures += 1
+                if failures > 5:
+                    yield Nudge(f"I can't reach the game table right now ({e.__class__.__name__}).", finished=True)
+                    return
+                time.sleep(min(2 * failures, 10))
+                continue
             if r.get("error"):
                 yield Nudge(f"The game room has closed ({r['error']}).", finished=True)
                 return
