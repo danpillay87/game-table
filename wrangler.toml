@@ -14,7 +14,7 @@ REPO_URL = "https://github.com/danpillay87/game-table"
 # (a robot is recognised by its name). "on": wait_for_invite needs the right `key`, and only join_room
 # with the right `robot_key` can take a reserved seat. Keys are Wrangler SECRETS, never in this file:
 #   npx wrangler secret put ROBOT_KEY_REACHY   (and ROBOT_KEY_COGLET), then set this to "on" and redeploy.
-ENFORCE_ROBOT_KEY = "off"
+ENFORCE_ROBOT_KEY = "on"
 # New rooms get codes like LYNX-OTTER-46. Set to "short" to go back to LYNX-46 (old codes always work).
 ROOM_CODE_STYLE = "long"
 
