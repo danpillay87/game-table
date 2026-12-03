@@ -4,10 +4,11 @@ import { setSound, soundOn, sfx } from "./sound.js";
 import { mountBattleships } from "./games/battleships.js";
 import { mountChess } from "./games/chess.js";
 import { mountWordTiles } from "./games/wordtiles.js";
+import { mountDoodle } from "./games/doodle.js";
 
 const app = document.getElementById("app");
 const topMid = document.getElementById("top-mid");
-const GAME_UIS = { battleships: mountBattleships, chess: mountChess, "word-tiles": mountWordTiles };
+const GAME_UIS = { battleships: mountBattleships, chess: mountChess, "word-tiles": mountWordTiles, doodle: mountDoodle };
 let current = null; // active game UI (has .destroy)
 
 export const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
@@ -40,6 +41,10 @@ const ART = {
     <path d="M62 80 100 60 138 80 100 100Z" fill="#f0d6c6"/>
     <g class="bob"><ellipse cx="78" cy="84" rx="14" ry="5" fill="#3d3553" opacity=".15"/><path d="M68 84h20l-3-16h-14z" fill="#b9a4f0"/><circle cx="78" cy="60" r="9" fill="#cbbaf7"/></g>
     <g class="bob" style="animation-delay:-1.4s"><ellipse cx="122" cy="78" rx="15" ry="5" fill="#3d3553" opacity=".15"/><path d="M110 78h24l-4-12h-16z" fill="#ff9e86"/><path d="M114 66c0-14 6-24 16-24 4 0 6 4 4 8l-6 4 4 12z" fill="#ffb4a2"/><circle cx="126" cy="48" r="2" fill="#3d3553"/></g></svg>`,
+  doodle: `<svg viewBox="0 0 200 150"><rect x="38" y="20" width="124" height="104" rx="14" fill="#fffdf9" stroke="#eadff0" stroke-width="3"/>
+    <g class="bob"><circle cx="86" cy="70" r="22" fill="none" stroke="#f2c14e" stroke-width="5"/><path d="M86 38v-8M86 110v-8M54 70h-8M126 70h-8M64 48l-6-6M108 92l6 6M108 48l6-6M64 92l-6 6" stroke="#f2c14e" stroke-width="5" stroke-linecap="round"/></g>
+    <path d="M118 100q10-18 22-10t18-12" fill="none" stroke="#9b7fe0" stroke-width="5" stroke-linecap="round"/>
+    <g class="bob" style="animation-delay:-1.2s"><rect x="132" y="22" width="14" height="58" rx="4" transform="rotate(32 139 51)" fill="#ff7f6a"/><path d="M152 84l-10 10 2-14z" fill="#3d3553" transform="rotate(0)"/></g></svg>`,
   "word-tiles": `<svg viewBox="0 0 200 150"><g class="bob"><rect x="30" y="54" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="51" y="84" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">W</text></g>
     <g class="bob" style="animation-delay:-1s"><rect x="79" y="46" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="100" y="76" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">O</text></g>
     <g class="bob" style="animation-delay:-2s"><rect x="128" y="54" width="42" height="42" rx="10" fill="#fff6dc" stroke="#e8cf8f" stroke-width="3"/><text x="149" y="84" font-size="26" text-anchor="middle" fill="#3d3553" font-family="Fredoka">W</text></g></svg>`,
@@ -47,6 +52,7 @@ const ART = {
 const CARDS = [
   { id: "battleships", title: "Battleships", live: true, blurb: "Hide your fleet, then take turns firing into each other's sea.", art: "sea" },
   { id: "chess", title: "Chess", live: true, blurb: "Kings, queens and clever little pawns.", art: "chess" },
+  { id: "doodle", title: "Guess My Doodle", live: true, blurb: "Take turns drawing while your friend guesses.", art: "doodle" },
   { id: "word-tiles", title: "Word Tiles", live: true, blurb: "Build words from letter tiles on a shared board.", art: "words" },
 ];
 

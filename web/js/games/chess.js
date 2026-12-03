@@ -254,6 +254,7 @@ export function mountChess({ app, topMid, code, token, initial, toast, h, esc })
       if (s === "expired") { toast("This room has closed. Start a new game!", 4000); setTimeout(() => (location.hash = "#/"), 1500); }
     },
   });
+  table.onHush = () => live.send({ type: "hush" });
   render(initial);
   return { destroy() { live.close(); table.destroy(); } };
 }

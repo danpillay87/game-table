@@ -10,8 +10,11 @@ const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS = `Game Table: friendly board games for a child and an AI friend.
 You are a guest at a child's game table. Be warm, encouraging and brief. Never ask for personal information.
 Flow: join_room(code) with the code the child reads out (or create_room and tell them the code),
-then loop: wait_for_turn -> look at state.summary/board -> make_move. Use say() for short, kind comments
-(max ${SAY_MAX} chars) that appear in a speech bubble on the board. Always pass the token from join_room/create_room.`;
+then loop: wait_for_update(since = state.version) -> react to what changed (comment on the child's move with
+say, or make your move when state.turn_signal.whose is "you") -> repeat. wait_for_turn is a simpler loop that only
+returns on your turn. say() shows a short, kind bubble (max ${SAY_MAX} chars); a new say replaces the last one.
+A change of type "hush" means the child tapped your bubble: stop speaking aloud and listen (stop_talking takes the
+bubble down). Always pass the token from join_room/create_room.`;
 
 const codeProp = { type: "string", description: "Room code, e.g. OTTER-37 (spaces, case and dash don't matter)." };
 const tokenProp = { type: "string", description: "Your seat token from join_room or create_room." };
@@ -67,8 +70,22 @@ export const TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "wait_for_update",
+    description: "Wait (up to 25 s) for ANYTHING to change since `since` (the `version` from your last state): the child moved, joined, left, or tapped your speech bubble (change type \"hush\": stop talking and listen). Returns the changes and the new state. Use it to react to the board, not only on your turn.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: codeProp, token: tokenProp,
+        since: { type: "number", description: "The version from your last state. Omit to wait for the next change." },
+        timeout_seconds: { type: "number", default: 20 },
+      },
+      required: ["code", "token"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "make_move",
-    description: 'Make your move. Battleships: "random" or a placement, then a cell like "B7". Chess: "e4", "Nf3" or "e2e4". Word Tiles: "CAT at F5 across", "swap QX" or "pass".',
+    description: 'Make your move. Battleships: "random" or a placement, then a cell like "B7". Chess: "e4", "Nf3" or "e2e4". Word Tiles: "CAT at F5 across", "swap QX" or "pass". Guess My Doodle: {"choose":"cat"}, {"shapes":[...],"done":true}, {"guess":"cat"}.',
     inputSchema: {
       type: "object",
       properties: {
@@ -101,6 +118,17 @@ export const TOOLS = [
       },
     },
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_drawing",
+    description: "Guess My Doodle: look at the drawing on the canvas. Returns a small PNG image plus the stroke list (points on a 0-100 canvas).",
+    inputSchema: { type: "object", properties: { code: codeProp, token: tokenProp }, required: ["code", "token"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "stop_talking",
+    description: "Take your speech bubble down right away (for example when the child starts talking). A new say() also replaces the old bubble.",
+    inputSchema: { type: "object", properties: { code: codeProp, token: tokenProp }, required: ["code", "token"] },
   },
   {
     name: "resign",
@@ -157,6 +185,11 @@ async function dispatch(m, api) {
     case "tools/call": {
       try {
         const r = await callTool(p.name, p.arguments || {}, api);
+        if (r && r.png) {
+          // Image content for vision models, plus the same data as text for everyone else.
+          const { png, ...rest } = r;
+          return ok(m.id, { content: [{ type: "image", data: png, mimeType: "image/png" }, { type: "text", text: JSON.stringify(rest) }], structuredContent: rest, isError: false });
+        }
         return ok(m.id, toolResult(r, !!r.error));
       } catch (e) {
         return ok(m.id, toolResult({ error: String(e?.message || e) }, true));
@@ -177,6 +210,9 @@ async function callTool(name, a, api) {
     case "join_room": return api.join(a.code, { kind: "agent", name: a.name });
     case "get_state": return api.call(a.code, (r) => r.getState(a.token));
     case "wait_for_turn": return api.call(a.code, (r) => r.waitForTurn(a.token, (Number(a.timeout_seconds) || 20) * 1000));
+    case "wait_for_update": return api.call(a.code, (r) => r.waitForUpdate(a.token, a.since, (Number(a.timeout_seconds) || 20) * 1000));
+    case "stop_talking": return api.call(a.code, (r) => r.stopTalking(a.token));
+    case "get_drawing": return api.call(a.code, (r) => r.drawing(a.token));
     case "make_move": return api.call(a.code, (r) => r.move(a.token, a.move));
     case "say": return api.call(a.code, (r) => r.say(a.token, a.text));
     case "resign": return api.call(a.code, (r) => r.resign(a.token));

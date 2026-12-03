@@ -197,6 +197,7 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 .bubble::before { content: ""; position: absolute; top: -10px; left: 40px; width: 22px; height: 22px; background: #fff; transform: rotate(45deg); border-radius: 4px; }
 .bubble.hidden { visibility: hidden; animation: none; }
 .bubble.quiet { color: var(--ink-soft); font-size: 17px; }
+.bubble:not(.quiet) { cursor: pointer; }
 @keyframes pop { 0% { transform: scale(0.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
 
 /* avatars */
@@ -459,7 +460,8 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 .stage { width: 100%; }
 .board { --cell: clamp(26px, min((100cqi - 100px) / 10, (100vh - 274px) / 10), 64px); }
 .board.small { --cell: clamp(20px, (100vh - 520px) / 10, 25px); }
-.games { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.games { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.art.doodle { background: linear-gradient(180deg, #e8f4ff, #d3e6fb); }
 .game-card .art { height: clamp(150px, 26vw, 230px); }
 
 @media (max-height: 740px) and (min-width: 1100px) {

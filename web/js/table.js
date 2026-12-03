@@ -18,17 +18,25 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
   app.replaceChildren(root);
   const $ = (s) => root.querySelector(s);
   const shownSpeech = new Set();
+  const api = {};
   let bubbleTimer = null, talkTimer = null, seenFirst = false, lastStatus = null;
 
   // Speech bubbles. Only agents (and the built-in practice friend) can make these, and the
   // text is always set with textContent so it can never become HTML.
   function showSpeech(st) {
     const opp = 1 - seat;
+    // The agent took its bubble down (stop_talking, or a newer say replaced it and was cancelled).
+    const latest = st.speech.filter((b) => b.seat === opp).at(-1);
+    if (latest?.cancelled) {
+      const el = $(".bubble");
+      if (!el.classList.contains("quiet")) el.classList.add("hidden");
+      $(".friend .avatar").classList.remove("talking");
+    }
     const fresh = st.speech.filter((b) => b.seat === opp && !shownSpeech.has(b.id));
     st.speech.forEach((b) => shownSpeech.add(b.id));
     const first = !seenFirst;
     seenFirst = true;
-    const b = fresh.at(-1);
+    const b = fresh.filter((x) => !x.cancelled).at(-1);
     if (!b || (first && Date.now() - b.at > 20000)) return;
     const el = $(".bubble");
     el.classList.remove("hidden", "quiet");
@@ -63,6 +71,15 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
     } else if (opp && bubble.classList.contains("quiet")) bubble.classList.add("hidden");
     showSpeech(st);
   }
+
+  // Tapping the bubble hushes the friend: the bubble goes, and the agent hears about it.
+  $(".bubble").addEventListener("click", () => {
+    const el = $(".bubble");
+    if (el.classList.contains("quiet") || el.classList.contains("hidden")) return;
+    el.classList.add("hidden");
+    $(".friend .avatar").classList.remove("talking");
+    api.onHush?.();
+  });
 
   function banner(text, go = false, thinking = false) {
     const b = $(".banner");
@@ -123,8 +140,8 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
     return true;
   }
 
-  return {
+  return Object.assign(api, {
     root, $, renderChrome, banner, overlay, confetti, waitingCard, finish,
     destroy() { clearTimeout(bubbleTimer); clearTimeout(talkTimer); topMid.innerHTML = ""; },
-  };
+  });
 }

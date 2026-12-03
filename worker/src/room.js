@@ -2,6 +2,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { GAMES } from "../../shared/games/index.js";
 import { dict } from "./dict.js";
+import { renderPNG } from "./png.js";
+import { COLORS as DOODLE_COLORS } from "../../shared/games/doodle.js";
 import { VALUES as TILE_VALUES } from "../../shared/games/wordtiles.js";
 import { HUMAN_PLAYERS, AGENT_COLORS, cleanText, cleanName, makeToken, SAY_MAX } from "../../shared/util.js";
 
@@ -24,6 +26,10 @@ export class Room extends DurableObject {
   async save() {
     const now = Date.now();
     this.data.updatedAt = now;
+    this.data.version = (this.data.version || 0) + 1;
+    // Turn signal: remember when the "who needs to act" picture last changed.
+    const key = this.data.seats.map((_, i) => (this.game.needsAction(this.data.gs, i) ? "1" : "0")).join("") + (this.game.isOver(this.data.gs) ? "F" : "");
+    if (key !== this.data.turnKey) { this.data.turnKey = key; this.data.turnSince = now; }
     await this.ctx.storage.put("room", this.data);
     await this.ctx.storage.setAlarm(Math.min(now + IDLE_MS, this.data.createdAt + MAX_AGE_MS));
   }
@@ -58,6 +64,8 @@ export class Room extends DurableObject {
       gs: GAMES[game].create(),
       speech: [],
       events: [],
+      changes: [], // [{ v, type, seat, at, text }] for wait_for_update
+      version: 0,
       round: 1,
       score: [0, 0],
     };
@@ -84,7 +92,7 @@ export class Room extends DurableObject {
     }
     player.token = makeToken();
     this.data.seats[seat] = player;
-    this.pushEvent(seat, "joined the table");
+    this.pushEvent(seat, "joined the table", "joined");
     this.maybeStart();
     await this.save();
     this.broadcast();
@@ -105,7 +113,8 @@ export class Room extends DurableObject {
     this.touchAgent(seat);
     const res = this.game.applyMove(this.data.gs, seat, move, this.ctx_());
     if (res.error) return { error: res.error, state: this.viewFor(seat) };
-    this.afterMove(seat, res.event);
+    if (res.quiet) this.change(res.event?.kind || "move", seat, `${this.data.seats[seat].name} ${res.event?.text || "moved"}`);
+    else this.afterMove(seat, res.event);
     await this.save();
     this.broadcast();
     this.scheduleBot();
@@ -120,14 +129,46 @@ export class Room extends DurableObject {
     if (p.kind === "human") return { error: "Only agents can use speech bubbles." };
     this.touchAgent(seat);
     const now = Date.now();
-    if (p.lastSay && now - p.lastSay < 1000) return { error: "Slow down a little: one speech bubble per second." };
+    if (p.lastSay && now - p.lastSay < 400) return { error: "Slow down a little: one speech bubble at a time." };
     const clean = cleanText(text, SAY_MAX);
     if (!clean) return { error: "That message can't be shown. Keep it short, kind and link-free." };
     p.lastSay = now;
-    this.addSpeech(seat, clean);
+    // A new bubble always replaces the one on screen, like a new utterance cutting off the last.
+    const id = this.addSpeech(seat, clean);
+    this.change("speech", seat, clean);
     await this.save();
     this.broadcast();
-    return { ok: true, shown: clean };
+    return { ok: true, shown: clean, speech_id: id };
+  }
+
+  // Take the agent's bubble down now (e.g. the child started talking over the robot).
+  async stopTalking(token) {
+    if (!this.data) return { error: "No room with that code." };
+    const seat = this.seatOf(token);
+    if (seat === null) return { error: "You're not seated in this room." };
+    if (this.data.seats[seat].kind === "human") return { error: "Only agents have speech bubbles." };
+    this.touchAgent(seat);
+    const n = this.cancelSpeech(seat);
+    if (n) { this.change("speech_cancelled", seat, "speech bubble taken down"); await this.save(); this.broadcast(); }
+    return { ok: true, cancelled: n };
+  }
+
+  // The child tapped the speech bubble: hide it and tell the agent (a board-side barge-in).
+  async hush(token) {
+    if (!this.data) return { error: "No room with that code." };
+    const seat = this.seatOf(token);
+    if (seat === null) return { error: "Not seated." };
+    const n = this.cancelSpeech(1 - seat);
+    this.change("hush", seat, `${this.data.seats[seat].name} tapped the speech bubble: stop talking and listen`);
+    await this.save();
+    this.broadcast();
+    return { ok: true, cancelled: n };
+  }
+
+  cancelSpeech(seat) {
+    let n = 0;
+    for (const b of this.data.speech) if (b.seat === seat && !b.cancelled) { b.cancelled = true; n++; }
+    return n;
   }
 
   async resign(token) {
@@ -136,7 +177,7 @@ export class Room extends DurableObject {
     if (seat === null) return { error: "You're not seated in this room." };
     if (this.game.isOver(this.data.gs)) return { error: "The game is already over." };
     this.game.resign(this.data.gs, seat);
-    this.pushEvent(seat, "resigned");
+    this.pushEvent(seat, "resigned", "resigned");
     this.finish();
     await this.save();
     this.broadcast();
@@ -151,12 +192,29 @@ export class Room extends DurableObject {
     this.data.gs = this.game.create();
     this.data.round++;
     this.data.speech = [];
-    this.pushEvent(seat, `started game ${this.data.round}`);
+    this.pushEvent(seat, `started game ${this.data.round}`, "rematch");
     this.maybeStart();
     await this.save();
     this.broadcast();
     this.scheduleBot();
     return { ok: true, state: this.viewFor(seat) };
+  }
+
+  // Guess My Doodle: the strokes on the canvas, for rendering a picture for the agent.
+  async drawing(token) {
+    if (!this.data) return { error: "No room with that code." };
+    if (this.data.game !== "doodle") return { error: "get_drawing is for Guess My Doodle." };
+    const seat = this.seatOf(token);
+    this.touchAgent(seat);
+    const gs = this.data.gs;
+    const strokes = gs.strokes || [];
+    const png = await renderPNG(strokes, DOODLE_COLORS, 192);
+    return {
+      ok: true, round: gs.roundNo, phase: gs.phase, strokes, png,
+      you_are: seat === null ? null : seat === gs.drawer ? "drawer" : "guesser",
+      word_length: seat !== gs.drawer && gs.word ? gs.word.replace(/ /g, "").length : undefined,
+      tries_left: gs.phase === "draw" ? gs.triesLeft : undefined,
+    };
   }
 
   // Word Tiles helper: words you could make from your own letters (never the other player's).
@@ -191,6 +249,30 @@ export class Room extends DurableObject {
     return { ok: true, timed_out: !ready(), state };
   }
 
+  // Long-poll for ANY change after `since` (the version from an earlier state). Lets an agent react
+  // to the board, not only on its turn. Bursts of changes are merged for 200 ms.
+  async waitForUpdate(token, since, timeoutMs) {
+    if (!this.data) return { error: "No room with that code." };
+    const seat = this.seatOf(token);
+    if (seat === null) return { error: "You're not seated in this room." };
+    this.touchAgent(seat);
+    const from = since === undefined || since === null || since === "" || !Number.isFinite(Number(since)) ? this.data.version || 0 : Number(since);
+    const ready = () => !this.data || (this.data.version || 0) > from;
+    if (!ready()) {
+      await new Promise((resolve) => {
+        const w = { check: ready, resolve };
+        this.waiters.add(w);
+        setTimeout(() => { this.waiters.delete(w); resolve(); }, Math.min(Math.max(timeoutMs, 1000), 25000));
+      });
+      if (ready()) await new Promise((r) => setTimeout(r, 200));
+    }
+    if (!this.data) return { error: "The room expired." };
+    this.touchAgent(seat);
+    const changes = (this.data.changes || []).filter((c) => c.v > from)
+      .map((c) => ({ version: c.v, type: c.type, by: c.seat === null ? null : c.seat === seat ? "you" : "opponent", text: c.text }));
+    return { ok: true, timed_out: !ready(), since: from, version: this.data.version || 0, changes, state: this.viewFor(seat) };
+  }
+
   // ---------- websockets (browser UI) ----------
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected websocket", { status: 426 });
@@ -201,6 +283,7 @@ export class Room extends DurableObject {
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment({ seat, token: seat === null ? null : url.searchParams.get("token") });
     pair[1].send(JSON.stringify({ type: "state", state: this.viewFor(seat) }));
+    if (seat !== null) { this.change("presence", seat, `${this.data.seats[seat].name} is at the table`); await this.save(); }
     this.broadcast(); // presence changed
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
@@ -213,12 +296,20 @@ export class Room extends DurableObject {
     if (msg.type === "move") res = await this.move(token, msg.move);
     else if (msg.type === "resign") res = await this.resign(token);
     else if (msg.type === "rematch") res = await this.rematch(token);
+    else if (msg.type === "hush") res = await this.hush(token);
     else if (msg.type === "ping") return ws.send(JSON.stringify({ type: "pong" }));
     else return;
     if (res && res.error) ws.send(JSON.stringify({ type: "error", message: res.error }));
   }
 
-  async webSocketClose() { this.broadcast(); }
+  async webSocketClose(ws) {
+    const a = ws.deserializeAttachment() || {};
+    if (this.data && a.seat !== null && a.seat !== undefined && !this.connectedSeats(ws).has(a.seat)) {
+      this.change("presence", a.seat, `${this.data.seats[a.seat]?.name} left the table`);
+      await this.save();
+    }
+    this.broadcast();
+  }
   async webSocketError() { this.broadcast(); }
 
   // ---------- internals ----------
@@ -226,7 +317,7 @@ export class Room extends DurableObject {
     const seats = this.data.seats;
     // Humans go first: it's their game night.
     const humanSeat = seats.findIndex((s) => s && s.kind === "human");
-    return { full: seats.every(Boolean), firstSeat: humanSeat === -1 ? 0 : humanSeat, rng: Math.random, dict };
+    return { full: seats.every(Boolean), firstSeat: humanSeat === -1 ? 0 : humanSeat, rng: Math.random, dict, kinds: seats.map((s) => s?.kind) };
   }
 
   maybeStart() {
@@ -256,19 +347,31 @@ export class Room extends DurableObject {
 
   finish() {
     const w = this.data.gs.winner;
-    if (w === 0 || w === 1) { this.data.score[w]++; this.pushEvent(w, "won the game"); }
-    else this.data.events.push({ seat: null, text: "The game ended in a draw", at: Date.now() });
+    if (w === 0 || w === 1) { this.data.score[w]++; this.pushEvent(w, "won the game", "finished"); }
+    else { this.data.events.push({ seat: null, text: "The game ended in a draw", at: Date.now() }); this.change("finished", null, "The game ended in a draw"); }
   }
 
-  pushEvent(seat, text) {
+  pushEvent(seat, text, type = "move") {
     const name = this.data.seats[seat]?.name ?? "Someone";
     this.data.events.push({ seat, text: `${name} ${text}`, at: Date.now() });
     if (this.data.events.length > 12) this.data.events.splice(0, this.data.events.length - 12);
+    this.change(type, seat, `${name} ${text}`);
+  }
+
+  // Change log for agents that react to the board (wait_for_update). Each entry carries the
+  // version the next save() will produce.
+  change(type, seat, text) {
+    const c = this.data.changes || (this.data.changes = []);
+    c.push({ v: (this.data.version || 0) + 1, type, seat, at: Date.now(), text });
+    if (c.length > 30) c.splice(0, c.length - 30);
   }
 
   addSpeech(seat, text) {
-    this.data.speech.push({ seat, text, at: Date.now(), id: makeToken().slice(0, 8) });
+    const id = makeToken().slice(0, 8);
+    this.cancelSpeech(seat); // superseded by the new bubble
+    this.data.speech.push({ seat, text, at: Date.now(), id });
     if (this.data.speech.length > 6) this.data.speech.splice(0, this.data.speech.length - 6);
+    return id;
   }
 
   scheduleBot() {
@@ -276,6 +379,7 @@ export class Room extends DurableObject {
     const botSeat = this.data.seats.findIndex((s) => s && s.kind === "bot");
     if (botSeat === -1 || this.botTimer) return;
     if (!this.game.needsAction(this.data.gs, botSeat)) return;
+    if (this.game.botReady && !this.game.botReady(this.data.gs, botSeat)) return;
     const delay = this.data.gs.phase === "placing" ? 300 : 1100 + Math.random() * 900;
     this.botTimer = setTimeout(async () => {
       this.botTimer = null;
@@ -291,9 +395,10 @@ export class Room extends DurableObject {
     }, delay);
   }
 
-  connectedSeats() {
+  connectedSeats(except = null) {
     const set = new Set();
     for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except) continue;
       const a = ws.deserializeAttachment();
       if (a && a.seat !== null && a.seat !== undefined) set.add(a.seat);
     }
@@ -304,7 +409,7 @@ export class Room extends DurableObject {
     const d = this.data;
     const g = this.game;
     const names = d.seats.map((s) => s?.name);
-    const v = g.view(d.gs, seat, { names });
+    const v = g.view(d.gs, seat, { names, kinds: d.seats.map((s) => s?.kind) });
     const online = this.connectedSeats();
     const now = Date.now();
     const players = d.seats.map((s, i) => s && {
@@ -316,6 +421,13 @@ export class Room extends DurableObject {
     const over = g.isOver(d.gs);
     const turn = d.gs.turn ?? null;
     const winner = d.gs.winner ?? null;
+    const acting = d.seats.map((_, i) => g.needsAction(d.gs, i));
+    const since = d.turnSince || d.updatedAt;
+    const whose = over ? "nobody" : !full ? "waiting_for_players"
+      : acting[0] && acting[1] ? "both"
+      : seat !== null && acting[seat] ? "you"
+      : seat !== null && acting[1 - seat] ? "opponent"
+      : acting[0] ? "seat 0" : acting[1] ? "seat 1" : "nobody";
     return {
       room: d.code,
       game: d.game,
@@ -325,6 +437,14 @@ export class Room extends DurableObject {
       phase: v.phase,
       you: seat === null ? null : { seat, name: d.seats[seat].name, kind: d.seats[seat].kind },
       your_turn: seat === null ? false : g.needsAction(d.gs, seat),
+      // Turn-taking signal: whose move it is, who we're waiting on, and for how long.
+      turn_signal: {
+        whose,
+        waiting_on: d.seats.map((s, i) => (acting[i] ? s?.name : null)).filter(Boolean),
+        since: new Date(since).toISOString(),
+        waiting_seconds: Math.round((now - since) / 1000),
+      },
+      version: d.version || 0,
       turn,
       turn_name: turn === null ? null : names[turn] ?? null,
       winner: winner === null ? null : { seat: winner, name: names[winner] },
