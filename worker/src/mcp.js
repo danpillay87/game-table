@@ -199,6 +199,10 @@ async function dispatch(m, api) {
   }
 }
 
+export async function callToolPublic(name, a, api) {
+  return callTool(name, a, api);
+}
+
 async function callTool(name, a, api) {
   switch (name) {
     case "list_games": return { games: CATALOGUE };

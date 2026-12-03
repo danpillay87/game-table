@@ -1,5 +1,5 @@
 // Game Table Worker: REST + websocket API for the web UI, and an MCP endpoint for agents.
-import { handleMcp, json, cors, TOOLS } from "./mcp.js";
+import { handleMcp, json, cors, TOOLS, callToolPublic } from "./mcp.js";
 import { GAMES, CATALOGUE } from "../../shared/games/index.js";
 import { makeRoomCode, normalizeRoomCode } from "../../shared/util.js";
 
@@ -62,6 +62,22 @@ export default {
     }
 
     if (path === "/api/games") return json({ games: CATALOGUE });
+
+    // The MCP tools as plain function definitions, for voice models / bridges that call functions
+    // rather than speaking MCP (e.g. Gemini Live). POST /api/call {name, arguments} runs one.
+    if (path === "/api/tools") {
+      const fmt = url.searchParams.get("format") || "mcp";
+      const strip = (schema) => JSON.parse(JSON.stringify(schema, (k, v) => (k === "default" || k === "maxLength" ? undefined : v)));
+      if (fmt === "openai") return json({ tools: TOOLS.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.inputSchema })) });
+      if (fmt === "gemini") return json({ function_declarations: TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: strip(t.inputSchema) })) });
+      return json({ tools: TOOLS });
+    }
+    if (path === "/api/call" && request.method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      const r = await callToolPublic(b.name, b.arguments || {}, api);
+      if (r && r.png) { const { png, ...rest } = r; return json({ ...rest, png_base64: png }); }
+      return json(r);
+    }
 
     // Browser (human) endpoints. Humans pick a preset animal name; they never type text.
     if (path === "/api/rooms" && request.method === "POST") {

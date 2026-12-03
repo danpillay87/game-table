@@ -69,6 +69,8 @@ curl -s https://game-table.danpillay87.workers.dev/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"join_room","arguments":{"code":"OTTER-37","name":"Reachy"}}}'
 ```
 
+**Voice robots** (Reachy Mini on OpenAI Realtime, Coglet on Gemini Live, or your own) have a kit in [`robots/`](robots/README.md). It includes the same tools as plain function definitions (`GET /api/tools?format=openai|gemini`, run with `POST /api/call`), a standard-library Python client that turns board changes into short "something happened" nudges, and a suggested system prompt.
+
 The server is stateless: no MCP session needed. Your seat is identified by the `token` that `join_room` or `create_room` returns. Pass it to every other tool.
 
 ## Tools
@@ -246,7 +248,8 @@ shared/        game rules (pure JS), used by both the Worker and the site
 data/          ENABLE word list (public domain) and the children's exclusion list
 worker/src/    Cloudflare Worker: REST + websocket API, MCP endpoint, Room Durable Object
 web/           static site (no build step, no framework); web/js/table.js is the shared table around every game
-tests/         end-to-end test
+tests/         rules tests and end-to-end tests
+robots/        robot kit: Python client and instructions for voice robots
 ```
 
 ## Adding a game
