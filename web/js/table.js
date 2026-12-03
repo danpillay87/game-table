@@ -107,7 +107,16 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
         const r = await fetch(API + "/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "invite_robot", arguments: { room: currentRoom, robot, seat_token: savedToken(currentRoom) } }) });
         const j = await r.json();
         if (j && j.ok) inviteMsg.textContent = `${name} has been invited. Say hi!`;
-        else throw new Error("no");
+        else {
+          // The server answered but said no: show the real reason instead of "couldn't be reached".
+          inviteMsg.classList.add("bad");
+          const why = String((j && j.error) || "");
+          inviteMsg.textContent = /full/i.test(why)
+            ? `${name} can't be invited because both seats are taken. Start a new table with an empty seat.`
+            : /seat_token|seat token|person sitting/i.test(why)
+              ? `${name} can't be invited from here. Reopen the table with your own seat and try again.`
+              : (why || `${name} couldn't be reached. Try again in a moment.`);
+        }
       } catch {
         inviteMsg.classList.add("bad");
         inviteMsg.textContent = `Oops, ${name} couldn't be reached. Try again in a moment.`;
