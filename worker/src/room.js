@@ -338,7 +338,17 @@ export class Room extends DurableObject {
   // ---------- websockets (browser UI) ----------
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected websocket", { status: 426 });
-    if (!this.data) return new Response("No such room", { status: 404 });
+    if (!this.data) {
+      // The room has gone (it expired after a quiet spell, often while the page was asleep) or never
+      // existed. A browser can't read the HTTP status of a failed websocket handshake: a 404 here looked
+      // like a dropped connection, so the page retried for ever, stuck on "Reconnecting…". Open the
+      // socket and say so in the page's own words (what the expiry alarm sends), then close it.
+      const pair = new WebSocketPair();
+      pair[1].accept();
+      pair[1].send(JSON.stringify({ type: "expired" }));
+      pair[1].close(4000, "Room expired");
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
     const url = new URL(request.url);
     const seat = this.seatOf(url.searchParams.get("token"));
     const pair = new WebSocketPair();

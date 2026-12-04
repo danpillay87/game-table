@@ -267,6 +267,8 @@ npm run test:local     # the same against the local worker
 
 `tests/e2e-battleships.mjs` plays a whole game. A scripted "human" uses the browser's REST + websocket API, and a scripted bot uses only MCP tools. The test checks the handshake, joining by spoken code, full-room refusal, text filtering, placement, every shot, agreement on the winner, speech reaching the child's screen, and rematch.
 
+`tests/e2e-reconnect.mjs` runs the site's own live-connection code (`web/js/net.js`). A page reconnecting to a room that has gone (expired while the laptop slept) must be told the room has closed, not retry for ever on "Reconnecting…"; and a child playing Pebble who drops the connection must get the same seat and board back and keep playing.
+
 ```bash
 npm run test:e2e                              # against the live deployment
 BASE=http://127.0.0.1:8799 npm run test:e2e   # against local
