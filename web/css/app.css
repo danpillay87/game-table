@@ -806,3 +806,23 @@ summary { min-height: 48px; display: flex; align-items: center; justify-content:
 @media (max-width: 420px) {
   .pebble-offer .po-yes { font-size: 19px; }
 }
+
+/* Friendly error card (shell.js showError): big, plain words, a next step. Always on screen. */
+.err-card { position: fixed; left: 50%; top: calc(var(--top-h, 64px) + 12px); transform: translateX(-50%); z-index: 40;
+  width: min(560px, calc(100vw - 24px)); box-sizing: border-box; padding: 16px 20px 18px; text-align: center;
+  box-shadow: 0 18px 40px -16px rgba(73, 52, 110, 0.55); animation: rise 0.35s var(--ease-spring); }
+.err-card .err-face { font-size: 40px; line-height: 1; }
+.err-card .err-msg { margin: 6px 0 12px; font-size: 22px; font-weight: 600; }
+.err-card .err-btns { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.err-card .err-btns .btn { flex: 1 1 150px; min-height: 56px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .err-card { top: 8px; padding: 8px 14px 10px; }
+  .err-card .err-face { display: none; }
+  .err-card .err-msg { font-size: 18px; margin: 2px 0 8px; }
+  .err-card .err-btns .btn { min-height: 50px; }
+}
+/* A button that is working: "Joining…" with a little spinner. */
+.btn.busy { opacity: 0.85; }
+.spin { width: 18px; height: 18px; border-radius: 50%; border: 3px solid currentColor; border-right-color: transparent;
+  display: inline-block; animation: spin 0.8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }

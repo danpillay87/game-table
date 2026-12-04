@@ -13,6 +13,7 @@ export class Lobby extends DurableObject {
     this.ttl = Number(env.INVITE_TTL_MS) || INVITE_TTL_MS; // override only for local tests
     this.waiters = new Map(); // robot -> Set of { resolve }
     this.invites = {}; // robot -> { room, robot, created_at }
+    this.lastPoll = {}; // robot -> when it last listened for invites (memory only): "ready" on the home screen
     this.ctx.blockConcurrencyWhile(async () => {
       this.invites = (await this.ctx.storage.get("invites")) || {};
     });
@@ -43,6 +44,16 @@ export class Lobby extends DurableObject {
     return list.length ? list[list.length - 1] : null;
   }
 
+  // When each robot last listened for invites (ms ago, or null). A long-poll in progress counts as now.
+  async presence() {
+    const out = {};
+    for (const r of ROBOTS) {
+      const listening = (this.waiters.get(r)?.size || 0) > 0;
+      out[r] = listening ? 0 : this.lastPoll[r] ? Date.now() - this.lastPoll[r] : null;
+    }
+    return out;
+  }
+
   // Take the live invite for this robot, if there is one. Consumes it.
   take(robot) {
     const inv = this.invites[robot];
@@ -54,6 +65,7 @@ export class Lobby extends DurableObject {
   }
 
   async waitForInvite(robot, timeoutMs) {
+    this.lastPoll[robot] = Date.now();
     let inv = this.take(robot);
     if (inv === null && this.invites[robot] === undefined) {
       const wait = Math.min(Math.max(Number(timeoutMs) || MAX_WAIT_MS, 1000), MAX_WAIT_MS);

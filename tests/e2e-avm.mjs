@@ -21,7 +21,7 @@ async function main() {
 
   const kid = new Human("avm");
   await kid.create();
-  const j = await tool("join_room", { code: kid.code, name: "Reachy" });
+  const j = await tool("join_room", { code: kid.code, name: "Robo" });
   const B = { code: j.code, token: j.token };
 
   // ---- round 1: the child thinks, the robot asks ----

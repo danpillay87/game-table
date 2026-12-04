@@ -281,6 +281,12 @@ async function callTool(name, a, api) {
       // so this call can't be used to find out which room codes exist.
       const code = normalizeRoomCode(a.room);
       if (!code || typeof a.seat_token !== "string" || !a.seat_token) { logEvent("invite_denied", { why: "no_token_or_code" }); return { error: GENERIC_NO_SEAT }; }
+      // Robot already playing someone else right now: say so, rather than an invite it will never answer.
+      const busy = await api.history?.().robotBusy(robot, { exceptCode: code }).catch(() => null);
+      if (busy) {
+        const name = robot[0].toUpperCase() + robot.slice(1);
+        return { error: `${name} is busy in another game - try ${robot === "reachy" ? "Coglet" : "Reachy"} or Pebble?`, busy: true };
+      }
       const r = await api.call(code, (rm) => rm.reserve(a.seat_token, robot));
       if (!r || !r.ok) { if (r && r.denied) logEvent("invite_denied", { why: "seat" }); return { error: r?.error || GENERIC_NO_SEAT }; }
       await api.lobby().invite(robot, code);

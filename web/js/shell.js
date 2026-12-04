@@ -82,10 +82,12 @@ export function beacon(kind, msg) {
   try {
     const now = Date.now();
     if (sent.n >= BEACON_MAX) return false;
-    if (now - (sent.last[kind] || 0) < BEACON_GAP_MS) return false;
     const m = msg ? String(msg).replace(/https?:\/\/\S+|wss?:\/\/\S+/g, "[url]").replace(/token=[^&\s]+/g, "token=[x]").slice(0, 160) : undefined;
+    // Shown messages: each different message once per room (a quick second, different one still counts).
+    const gapKey = kind === "shown_error" ? `${kind}:${m}:${roomNow() || "-"}` : kind;
+    if (now - (sent.last[gapKey] || 0) < BEACON_GAP_MS) return false;
     if (m && kind === "error") { if (sent.msgs.has(m)) return false; sent.msgs.add(m); }
-    sent.n++; sent.last[kind] = now;
+    sent.n++; sent.last[gapKey] = now;
     const room = roomNow();
     const body = JSON.stringify({ room: room ? decodeURIComponent(room) : null, kind, msg: m, w: innerWidth, h: innerHeight });
     if (navigator.sendBeacon) return navigator.sendBeacon(`${API}/api/beacon`, body);
@@ -104,4 +106,61 @@ export function beaconViewport() {
 if (typeof window !== "undefined" && !/[?&]beacon=off/.test(location.search)) {
   window.addEventListener("error", (e) => beacon("error", `${e.message || "error"} @${String(e.filename || "").split("/").pop()}:${e.lineno || 0}`));
   window.addEventListener("unhandledrejection", (e) => beacon("error", `unhandled: ${e.reason?.message || e.reason || "?"}`));
+}
+
+// ---------- friendly errors ----------
+// Every refusal the server can give, in plain words for a 6-year-old's parent, with a next step. Anything we
+// don't recognise is shown as the server said it (those are already written for children).
+export const MSG = {
+  full: "That room is full - make a new one?",
+  missing: "Room not found - check the code",
+  reserved: "That seat is saved for a robot friend - make a new room?",
+  timeout: "Nothing came back - tap to try again",
+  offline: "Can't reach the game - check Wi-Fi, trying again...",
+  slow: "Whoa, too fast! Wait a moment, then try again.",
+  word: "That word isn't in the dictionary",
+};
+export function friendly(raw) {
+  const m = String(raw?.message ?? raw ?? "");
+  if (/^timeout$|aborted|abort/i.test(m)) return MSG.timeout;
+  if (/failed to fetch|networkerror|load failed|network/i.test(m)) return MSG.offline;
+  if (/busy in another game/i.test(m)) return m;
+  if (/full/i.test(m)) return MSG.full;
+  if (/no room|expired|room codes look like|not found/i.test(m)) return MSG.missing;
+  if (/reserved for a robot/i.test(m)) return MSG.reserved;
+  if (/too many requests|slow down/i.test(m)) return MSG.slow;
+  if (/in the word list/i.test(m)) return MSG.word;
+  return m || MSG.timeout;
+}
+
+// A big card with the message and a next step: "Try again" (when there is something to retry) and "OK".
+// Every message shown is also logged (anonymously) into the game history, so Dan can see what Isaac hit.
+let errCard = null;
+export function showError(raw, { retry, label = "Try again" } = {}) {
+  const msg = friendly(raw);
+  beacon("shown_error", msg);
+  errCard?.remove();
+  const el = document.createElement("div");
+  el.className = "err-card card";
+  el.setAttribute("role", "alertdialog");
+  el.innerHTML = `<div class="err-face" aria-hidden="true">🙈</div><p class="err-msg"></p>
+    <div class="err-btns">${retry ? `<button class="btn err-retry" type="button"></button>` : ""}<button class="btn soft err-ok" type="button">OK</button></div>`;
+  el.querySelector(".err-msg").textContent = msg;
+  const close = () => { el.remove(); if (errCard === el) errCard = null; };
+  if (retry) { const b = el.querySelector(".err-retry"); b.textContent = label; b.onclick = () => { sfx.tap?.(); close(); retry(); }; }
+  el.querySelector(".err-ok").onclick = () => { sfx.tap?.(); close(); };
+  document.body.append(el);
+  errCard = el;
+  return el;
+}
+export const hideError = () => { errCard?.remove(); errCard = null; };
+
+// A big button says what it's doing while it works ("Joining…") and can't be pressed twice.
+export function busy(btn, text) {
+  if (!btn) return () => {};
+  const old = btn.innerHTML;
+  btn.disabled = true;
+  btn.classList.add("busy");
+  btn.innerHTML = `<span class="spin" aria-hidden="true"></span>${text}`;
+  return () => { btn.disabled = false; btn.classList.remove("busy"); btn.innerHTML = old; };
 }

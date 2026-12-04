@@ -3,8 +3,8 @@
 import { avatarSVG } from "./avatar.js";
 import { sfx } from "./sound.js";
 import { API } from "./config.js";
-import { savedToken, Live } from "./net.js";
-import { shell, goLobby, beacon, beaconViewport } from "./shell.js";
+import { savedToken, Live, fetchJSON } from "./net.js";
+import { shell, goLobby, beacon, beaconViewport, friendly, showError, busy } from "./shell.js";
 
 // Pebble fallback: if nobody has sat in the empty seat after this long, offer to play Pebble instead.
 // Tests can shorten it from the page address (?pebble_after_ms=...).
@@ -125,9 +125,11 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
       <button class="btn soft po-wait" data-a="pebble-wait">Keep waiting</button></div></div>`);
     pebbleCard.querySelector('[data-a="pebble-yes"]').onclick = () => {
       sfx.tap();
-      pebbleCard.querySelector('[data-a="pebble-yes"]').disabled = true;
-      live?.send({ type: "add_pebble" });
-      hidePebble();
+      busy(pebbleCard.querySelector('[data-a="pebble-yes"]'), "Asking Pebble…");
+      if (!live?.send({ type: "add_pebble" })) { hidePebble(); showError("network", { retry: showPebble }); return; }
+      // Pebble sits down within a second; if nothing comes back, say so and offer again.
+      clearTimeout(pebbleTimer);
+      pebbleTimer = setTimeout(() => { pebbleTimer = null; if (pebbleCard && !lastState?.players[1 - seat]) { hidePebble(); showError("timeout", { retry: showPebble }); } }, 10000);
     };
     pebbleCard.querySelector('[data-a="pebble-wait"]').onclick = () => {
       sfx.tap();
@@ -155,28 +157,29 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
       const robot = btn.dataset.robot;
       const name = robot === "reachy" ? "Reachy" : "Coglet";
       sfx.tap();
-      btn.disabled = true;
+      const done = busy(btn, `Asking ${name}…`);
       inviteMsg.classList.remove("bad");
-      inviteMsg.textContent = `Asking ${name}...`;
+      inviteMsg.textContent = `Asking ${name}…`;
+      const again = () => btn.click();
       try {
-        const r = await fetch(API + "/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "invite_robot", arguments: { room: currentRoom, robot, seat_token: savedToken(currentRoom) } }) });
-        const j = await r.json();
+        const j = await fetchJSON(API + "/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "invite_robot", arguments: { room: currentRoom, robot, seat_token: savedToken(currentRoom) } }) });
         if (j && j.ok) inviteMsg.textContent = `${name} has been invited. Say hi!`;
         else {
-          // The server answered but said no: show the real reason instead of "couldn't be reached".
-          inviteMsg.classList.add("bad");
+          // The server answered but said no: plain words and a next step, never silence.
           const why = String((j && j.error) || "");
-          inviteMsg.textContent = /full/i.test(why)
-            ? `${name} can't be invited because both seats are taken. Start a new table with an empty seat.`
-            : /seat_token|seat token|person sitting/i.test(why)
-              ? `${name} can't be invited from here. Reopen the table with your own seat and try again.`
-              : (why || `${name} couldn't be reached. Try again in a moment.`);
+          const msg = /full/i.test(why) ? "That room is full - make a new one?"
+            : /seat_token|seat token|person sitting/i.test(why) ? `${name} can't be invited from here - go back and make a new room?`
+            : friendly(why || "timeout");
+          inviteMsg.classList.add("bad");
+          inviteMsg.textContent = msg;
+          showError(msg, /busy|full|seat/i.test(msg) ? {} : { retry: again });
         }
-      } catch {
+      } catch (e) {
         inviteMsg.classList.add("bad");
-        inviteMsg.textContent = `Oops, ${name} couldn't be reached. Try again in a moment.`;
+        inviteMsg.textContent = friendly(e.message === "timeout" ? e : "network");
+        showError(inviteMsg.textContent, { retry: again });
       }
-      setTimeout(() => { btn.disabled = false; }, 1500);
+      setTimeout(done, 800);
     });
   });
 
@@ -264,7 +267,8 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
     live = new Live(code, token, {
       timing,
       onState: (st) => { lastState = st; connLost(false); onState(st); },
-      onError,
+      // Every refusal from the table, in plain words, and logged into the game history.
+      onError: (m) => { const f = friendly(m); beacon("shown_error", f); onError?.(f); },
       onStatus: (s) => {
         root.dataset.conn = s;
         // History beacons: one "reconnect" per outage, and "gaveup" if it never came back.
@@ -272,7 +276,7 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
         else if (s === "offline" && wasOnline) down = true;
         else if (s === "gaveup") beacon("gaveup");
         if (s === "online") connLost(false);
-        else if (s === "offline") { if (!connCard) banner("Reconnecting…", false, true); }
+        else if (s === "offline") { if (!connCard) banner("Can't reach the game - check Wi-Fi, trying again...", false, true); }
         else if (s === "gaveup") connLost(true);
         else if (s === "expired") { connLost(false); goLobby("That room has closed, so the game is over. Pick a game to play again!"); }
       },

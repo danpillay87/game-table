@@ -145,6 +145,20 @@ export default {
 
     if (path === "/api/games") return json({ games: CATALOGUE });
 
+    // Robot status for the home screen: "busy" (in a game someone is playing), "ready" (listening for invites
+    // in the last 45 s), else "asleep". No rooms or names are returned.
+    if (path === "/api/robots" && request.method === "GET") {
+      const lim = await api.limit("get_state");
+      if (lim) return reply(lim);
+      const pres = await api.lobby().presence().catch(() => ({}));
+      const out = {};
+      for (const r of ROBOTS) {
+        const busy = await api.history().robotBusy(r).catch(() => null);
+        out[r] = busy ? "busy" : pres[r] !== null && pres[r] !== undefined && pres[r] < 45000 ? "ready" : "asleep";
+      }
+      return json({ robots: out });
+    }
+
     // Admin: start a robot-vs-robot match. Not an MCP tool (robots load the public tool list into their
     // brains), so it lives here, behind a Bearer key. No ADMIN_KEY secret set = 404, as if absent.
     if (path === "/api/admin/robot-match") {

@@ -2,7 +2,7 @@ import { HUMAN_PLAYERS, normalizeRoomCode } from "../shared/util.js";
 import { createRoom, joinRoom, savedToken, saveToken } from "./net.js";
 import { setSound, soundOn, sfx } from "./sound.js";
 import { API } from "./config.js";
-import { shell, sheet, goLobby, takeFlash, backPressed } from "./shell.js";
+import { shell, sheet, goLobby, takeFlash, backPressed, showError, hideError, friendly, busy } from "./shell.js";
 import "./update.js";
 
 const app = document.getElementById("app");
@@ -149,26 +149,29 @@ function setupSheet(game) {
     </div>`);
   wirePicker(s);
   const input = s.querySelector(".code-input");
+  // Every tap shows what's happening at once ("Joining…"), and every failure a plain message + next step.
+  const LABEL = { join: "Joining…", robot: "Making your room…", pebble: "Asking Pebble…" };
   const go = async (act) => {
     const me = myPick();
+    hideError();
+    const btn = s.querySelector(`[data-act="${act}"]`);
+    if (act === "join" && !normalizeRoomCode(input.value)) {
+      showError(input.value.trim() ? "Room not found - check the code" : "Type the room code first, like LYNX-OTTER-46");
+      input.focus();
+      return;
+    }
+    const done = busy(btn, LABEL[act] || "Just a moment…");
     s.querySelectorAll(".btn").forEach((b) => (b.disabled = true));
     try {
-      if (act === "join") {
-        const code = normalizeRoomCode(input.value);
-        if (!code) { toast("Room codes look like LYNX-OTTER-46"); return; }
-        const r = await joinRoom(code, me.name, savedToken(code));
-        if (r.error) { toast(r.error, 3800); return; }
-        saveToken(r.code, r.token);
-        enterRoom(s, r.code);
-      } else {
-        const r = await createRoom(game.id, me.name, act === "pebble");
-        if (r.error) { toast(r.error); return; }
-        saveToken(r.code, r.token);
-        enterRoom(s, r.code);
-      }
-    } catch {
-      toast("Can't reach the game table right now. Check the internet and try again.", 4000);
+      const code = act === "join" ? normalizeRoomCode(input.value) : null;
+      const r = act === "join" ? await joinRoom(code, me.name, savedToken(code)) : await createRoom(game.id, me.name, act === "pebble");
+      if (r.error) { showError(r.error, { retry: /slow|too many/i.test(r.error) ? null : () => go(act) }); return; }
+      saveToken(r.code, r.token);
+      enterRoom(s, r.code);
+    } catch (e) {
+      showError(friendly(e) === "Nothing came back - tap to try again" ? e : "offline: network", { retry: () => go(act) });
     } finally {
+      done();
       s.querySelectorAll(".btn").forEach((b) => (b.disabled = false));
     }
   };
@@ -196,9 +199,12 @@ async function room(rawCode) {
     wirePicker(s);
     await new Promise((res) => { s.querySelector("[data-act]").addEventListener("click", res); });
     if (left || me0 !== nav) return;
-    const r = await joinRoom(code, myPick().name).catch(() => ({ error: "Can't reach the game table right now." }));
+    const sit = s.querySelector("[data-act]");
+    const done = busy(sit, "Joining…");
+    const r = await joinRoom(code, myPick().name).catch((e) => ({ error: e.message === "timeout" ? "timeout" : "network" }));
+    done();
     s.close();
-    if (r.error) { goLobby(r.error); return; }
+    if (r.error) { goLobby(friendly(r.error)); return; }
     token = r.token;
     saveToken(code, token);
   }

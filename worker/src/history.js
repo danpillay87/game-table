@@ -132,7 +132,7 @@ export class History extends DurableObject {
   // can never create a row), otherwise into site_events.
   async beacon(code, b) {
     const now = Date.now();
-    const kind = ["error", "reconnect", "gaveup", "viewport"].includes(b.kind) ? b.kind : null;
+    const kind = ["error", "reconnect", "gaveup", "viewport", "shown_error"].includes(b.kind) ? b.kind : null;
     if (!kind) return { ok: false };
     const item = { at: now, kind };
     if (b.msg) item.msg = scrub(b.msg, 160);
@@ -148,6 +148,22 @@ export class History extends DurableObject {
     this.sql.exec(`INSERT INTO site_events (at, kind, detail) VALUES (?, ?, ?)`, now, kind, JSON.stringify(item));
     this.prune();
     return { ok: true };
+  }
+
+  // Is this robot in a game someone is actively playing (a move in the last `activeMs`, not finished since)?
+  // Returns the room code or null. Used to answer "Reachy is busy in another game" instead of an invite that
+  // would just sit unanswered. Only robot names and timing: nothing about who is playing.
+  async robotBusy(robot, { exceptCode = null, activeMs = 120000 } = {}) {
+    const now = Date.now();
+    const rows = this.sql.exec(`SELECT doc FROM rooms WHERE updated_at > ? ORDER BY updated_at DESC LIMIT 50`, now - 15 * 60000).toArray();
+    for (const r of rows) {
+      const d = JSON.parse(r.doc);
+      if (d.room === exceptCode || !d.players.some((p) => p && p.role === robot)) continue;
+      const last = d.move_times.length ? d.created_at + d.move_times[d.move_times.length - 1][0] : 0;
+      const endedAfter = d.ended_at && d.ended_at >= last;
+      if (last && now - last < activeMs && !endedAfter && !d.closed_at) return d.room;
+    }
+    return null;
   }
 
   // ----- admin reads -----

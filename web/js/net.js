@@ -14,9 +14,22 @@ export function saveToken(code, token) {
   } catch {}
 }
 
+// Every request gives up after 10 s (TIMEOUT_MS) with Error("timeout"), so a button never just hangs.
+export let TIMEOUT_MS = 10000;
+try { const v = Number(new URLSearchParams(globalThis.location?.search || "").get("timeout_ms")); if (v >= 200 && v <= 60000) TIMEOUT_MS = v; } catch {}
+export async function fetchJSON(url, opts = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { ...opts, signal: ctl.signal });
+    return await r.json();
+  } catch (e) {
+    if (ctl.signal.aborted) throw new Error("timeout");
+    throw e;
+  } finally { clearTimeout(t); }
+}
 async function post(path, body) {
-  const r = await fetch(API + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return r.json();
+  return fetchJSON(API + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 export const createRoom = (game, name, houseBot) => post("/api/rooms", { game, name, house_bot: houseBot });
 export const joinRoom = (code, name, token) => post(`/api/rooms/${encodeURIComponent(code)}/join`, { name, token });
