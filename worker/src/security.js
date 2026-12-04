@@ -47,6 +47,17 @@ export async function claimsReservation(env, robot, { kind, name, robot_key }) {
   return kind === "agent" && String(name || "").trim().toLowerCase().startsWith(robot);
 }
 
+// Admin routes (start a robot match). The key is the Wrangler SECRET `ADMIN_KEY`, sent as
+// "Authorization: Bearer <key>". No secret set = the admin route does not exist (404).
+// "disabled" | "ok" | "bad". Never logs or returns the key.
+export async function adminStatus(env, request) {
+  const secret = env.ADMIN_KEY;
+  if (!secret || String(secret).length < 16) return "disabled";
+  const m = /^Bearer\s+(.+)$/i.exec(request.headers.get("Authorization") || "");
+  if (!m) return "bad";
+  return (await ctEqual(m[1].trim(), secret)) ? "ok" : "bad";
+}
+
 export function clientIp(request, env) {
   if (env.TEST_MODE === "1") { const t = request.headers.get("X-Test-Ip"); if (t) return `test:${t.slice(0, 40)}`; }
   return request.headers.get("CF-Connecting-IP") || "local";

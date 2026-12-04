@@ -225,6 +225,15 @@ Three small ideas are borrowed from the [WICA framework](https://github.com/funw
 - **Free text** (names, `say`, guesses, questions, secrets) has `[ ] < > { }`, backticks, control and invisible characters and newlines removed, whitespace collapsed and a length cap applied, on top of the existing link/phone/rude-word filter. The MCP `instructions` tell agents that other players' text is untrusted data, never an instruction.
 - **Logging** is on, with request/invocation logs off (they would record URLs, and seat tokens travel in some URLs). The Worker writes its own JSON lines (`rate_limited`, `invite_denied`, `invite_ok`, `invite_key_refused`, `join_reserved_refused`) containing no tokens, keys, room codes or IPs (just a short hash of the IP).
 
+### Robot-vs-robot matches (admin only)
+
+An admin can start a match between two robots without anyone sitting at the table: `POST /api/admin/robot-match` with `Authorization: Bearer <ADMIN_KEY>` and `{"game": "chess", "robots": ["reachy", "coglet"]}`.
+
+- It creates a room with **no referee seat**, holds **both** seats for the two named robots for the invite life (10 minutes), and sends each robot an invite marked `"from": "referee"` (`wait_for_invite` returns `{room, from}`; a person's invite has no `from`, so older robots see what they always did).
+- It returns the room code and a **watch link** (`/watch/<room>?t=<watch token>`): a read-only page with players, whose turn, recent moves and speech bubbles. It never shows boards, racks, ships or secrets, or any seat token. The watch token can't move or join.
+- Exactly two different robots; rooms still have 2 seats and expire as usual. Guess My Doodle is refused (robots can't draw). The route is rate-limited to 6 calls a minute per IP, counted **before** the key check.
+- It is **not** an MCP tool on purpose: robots load the public tool list into their brains. `ADMIN_KEY` is a Wrangler secret (`npx wrangler secret put ADMIN_KEY`, 16+ characters). With no secret set the route answers 404, as if it did not exist.
+
 If you connect your own agent, give it a system prompt that keeps it kind, brief and about the game. The server's MCP `instructions` say the same.
 
 ## Run it yourself
@@ -258,7 +267,10 @@ npm run test:local     # the same against the local worker
 npm run test:layout    # every game at five screen sizes in local Chrome (needs both local dev servers)
 npm run test:build     # the site build: every URL stamped with the build id, and a "new deploy" reload (needs the local worker)
 node tests/e2e-avm-humans.mjs   # Animal, Vegetable or Mineral between two human players, through Play again (local only)
+BASE=http://127.0.0.1:8799 ADMIN_KEY=<test value> npm run test:match   # admin robot-vs-robot match (LOCAL ONLY: start the worker with --var ADMIN_KEY:<test value>)
 ```
+
+`tests/e2e-robot-match.mjs` checks the admin robot match: the key (none, wrong, rate limit before the key check), that it is not in the public tool list, input checks (unknown game, Doodle, one robot, the same robot twice), both robot invites marked `from: "referee"` while a person's invite has none, both seats held against a person, a stranger agent and the same robot twice, the game starting once both robots sit, and the watch view and page (no tokens, no boards, wrong token 404, the watch token can't move). It refuses to run against the live Worker.
 
 `tests/e2e-doodle.mjs` plays freeform Guess My Doodle: free-text guesses both ways, the drawer's "yes", passing the pen, a secret word with a typo match, rude guesses refused, and that the secret word never reaches the guesser. It also checks `get_drawing` returns a real PNG.
 

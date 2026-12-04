@@ -1,8 +1,10 @@
 // Game Table Worker: REST + websocket API for the web UI, and an MCP endpoint for agents.
 import { handleMcp, json, cors, TOOLS, callToolPublic } from "./mcp.js";
 import { GAMES, CATALOGUE } from "../../shared/games/index.js";
-import { makeRoomCode, normalizeRoomCode } from "../../shared/util.js";
-import { clientIp, ipTag, logEvent, robotAllowed } from "./security.js";
+import { makeRoomCode, normalizeRoomCode, makeToken } from "../../shared/util.js";
+import { clientIp, ipTag, logEvent, robotAllowed, adminStatus } from "./security.js";
+import { ROBOTS } from "./lobby.js";
+import { watchPage } from "./watch.js";
 
 export { Room } from "./room.js";
 export { Lobby } from "./lobby.js";
@@ -16,7 +18,11 @@ const LIMITS = {
   invite_robot: [20, 60000],
   get_state: [120, 60000],
   wait_for_invite: [40, 60000],
+  admin: [6, 60000], // counted BEFORE the key check, so the admin key can't be guessed by brute force
 };
+
+// Robots can't draw, so a robot-vs-robot Guess My Doodle would stall: not offered for referee matches.
+const NO_ROBOT_MATCH = new Set(["doodle"]);
 
 function makeApi(env, request) {
   const ip = clientIp(request, env);
@@ -48,6 +54,34 @@ function makeApi(env, request) {
         if (r.ok) {
           const j = await stub(code).join({ kind, name });
           return { ...j, code, play_url: env.SITE_URL ? `${env.SITE_URL}#/room/${code}` : undefined };
+        }
+        if (r.error !== "exists") return r;
+      }
+      return { error: "Couldn't find a free room code. Try again." };
+    },
+    // Admin: a room with no referee seat; both seats held for the named robots; each robot gets an
+    // invite marked from "referee" so its existing invite watcher joins. Rooms still expire as usual.
+    async startMatch({ game, robots }) {
+      if (!GAMES[game]) return { error: `Unknown game. Try one of: ${Object.keys(GAMES).join(", ")}.` };
+      if (NO_ROBOT_MATCH.has(game)) return { error: "Robots can't draw, so Guess My Doodle needs a person. Pick another game." };
+      const list = Array.isArray(robots) ? robots.map((r) => String(r || "").toLowerCase()) : [];
+      if (list.length !== 2 || new Set(list).size !== 2 || !list.every((r) => ROBOTS.includes(r))) {
+        return { error: `A robot match needs exactly two different robots from: ${ROBOTS.join(", ")}.` };
+      }
+      const watchToken = makeToken();
+      for (let i = 0; i < 12; i++) {
+        const code = makeRoomCode(Math.random, String(env.ROOM_CODE_STYLE || "").toLowerCase() === "short" ? "short" : "long");
+        const r = await stub(code).initMatch({ code, game, robots: list, watchToken });
+        if (r.ok) {
+          for (const robot of list) await this.lobby().invite(robot, code, "referee");
+          logEvent("robot_match_started", { game, robots: list.join("+") });
+          const origin = new URL(request.url).origin;
+          return {
+            ok: true, room: code, game, robots: list, invites_expire_in_s: r.expires_in_s,
+            watch_token: watchToken,
+            watch_url: `${origin}/watch/${code}?t=${watchToken}`,
+            watch_json: `${origin}/api/rooms/${code}?token=${watchToken}`,
+          };
         }
         if (r.error !== "exists") return r;
       }
@@ -103,6 +137,30 @@ export default {
     }
 
     if (path === "/api/games") return json({ games: CATALOGUE });
+
+    // Admin: start a robot-vs-robot match. Not an MCP tool (robots load the public tool list into their
+    // brains), so it lives here, behind a Bearer key. No ADMIN_KEY secret set = 404, as if absent.
+    if (path === "/api/admin/robot-match") {
+      if (!env.ADMIN_KEY) return json({ error: "Not found" }, 404);
+      if (request.method !== "POST") return json({ error: "POST only" }, 405);
+      const lim = await api.limit("admin");
+      if (lim) return reply(lim);
+      const auth = await adminStatus(env, request);
+      if (auth === "disabled") return json({ error: "Not found" }, 404);
+      if (auth !== "ok") { logEvent("admin_denied", { ip: await ipTag(clientIp(request, env)) }); return json({ error: "Forbidden" }, 403); }
+      const b = await request.json().catch(() => ({}));
+      return reply(await api.startMatch({ game: b.game, robots: b.robots }));
+    }
+
+    // The referee's read-only watch page for a robot match (needs the match's watch token).
+    let w = path.match(/^\/watch\/([^/]+)$/);
+    if (w && request.method === "GET") {
+      const lim = await api.limit("get_state");
+      if (lim) return new Response("Slow down a little.", { status: 429, headers: { "Content-Type": "text/plain" } });
+      const t = url.searchParams.get("t") || "";
+      const r = t ? await api.call(decodeURIComponent(w[1]), (rm) => rm.getState(t)) : { error: "no token" };
+      return watchPage(r && r.state && r.state.watching ? r.state : null);
+    }
 
     // The MCP tools as plain function definitions, for voice models / bridges that call functions
     // rather than speaking MCP (e.g. Gemini Live). POST /api/call {name, arguments} runs one.

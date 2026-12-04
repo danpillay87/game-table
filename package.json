@@ -9,6 +9,7 @@
     "deploy:worker": "wrangler deploy",
     "test:e2e": "node scripts/build-wordlist.mjs && node tests/e2e-battleships.mjs && node tests/e2e-reconnect.mjs && node tests/e2e-chess.mjs && node tests/e2e-wordtiles.mjs && node tests/e2e-doodle.mjs && node tests/e2e-avm.mjs && node tests/e2e-agent-loop.mjs && node tests/e2e-invite.mjs && node tests/e2e-security.mjs && node tests/e2e-robot-client.mjs && node tests/gemini-kit.mjs && node tests/http.mjs",
     "test:local": "BASE=http://127.0.0.1:8799 npm run test:e2e",
+    "test:match": "node tests/e2e-robot-match.mjs",
     "test:rules": "node scripts/build-wordlist.mjs && node tests/rules.mjs",
     "build:words": "node scripts/build-wordlist.mjs",
     "test:layout": "node tests/e2e-layout.mjs",

@@ -20,8 +20,9 @@ export class Lobby extends DurableObject {
 
   // The newest invite wins: one pending invite per robot. All state changes happen synchronously on
   // the in-memory copy (a Durable Object runs one request at a time), then are written through.
-  async invite(robot, room) {
-    this.invites[robot] = { room, robot, created_at: Date.now() };
+  // `from` is "referee" when an admin started a robot-vs-robot match (start_robot_match), else absent.
+  async invite(robot, room, from) {
+    this.invites[robot] = { room, robot, created_at: Date.now(), ...(from === "referee" ? { from } : {}) };
     const mine = this.waiters.get(robot);
     if (mine) for (const w of [...mine]) w.wake();
     await this.ctx.storage.put("invites", this.invites);
@@ -35,12 +36,12 @@ export class Lobby extends DurableObject {
     delete this.invites[robot];
     this.dirty = true;
     if (Date.now() - inv.created_at > this.ttl) return null; // expired: just drop it
-    return inv.room;
+    return inv;
   }
 
   async waitForInvite(robot, timeoutMs) {
-    let room = this.take(robot);
-    if (room === null && this.invites[robot] === undefined) {
+    let inv = this.take(robot);
+    if (inv === null && this.invites[robot] === undefined) {
       const wait = Math.min(Math.max(Number(timeoutMs) || MAX_WAIT_MS, 1000), MAX_WAIT_MS);
       await new Promise((resolve) => {
         const set = this.waiters.get(robot) || this.waiters.set(robot, new Set()).get(robot);
@@ -48,10 +49,11 @@ export class Lobby extends DurableObject {
         const t = setTimeout(w.wake, wait);
         set.add(w);
       });
-      room = this.take(robot);
+      inv = this.take(robot);
     }
     // Persist a consumption (or the drop of an expired invite); idle polls write nothing.
     if (this.dirty) { this.dirty = false; await this.ctx.storage.put("invites", this.invites); }
-    return { room };
+    // Older robots read only `room`; `from: "referee"` tells newer ones it is a remote robot-vs-robot match.
+    return inv ? { room: inv.room, ...(inv.from ? { from: inv.from } : {}) } : { room: null };
   }
 }

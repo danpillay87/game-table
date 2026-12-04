@@ -77,6 +77,30 @@ export class Room extends DurableObject {
     return { ok: true };
   }
 
+  // Admin-only (start_robot_match): an empty room for a robot-vs-robot match. Nobody sits for the
+  // referee; BOTH seats are held for the named robots for the invite lifetime, and a watch token lets
+  // the referee follow the game read-only. Never reachable from the public API or MCP tools.
+  async initMatch({ code, game, robots, watchToken }) {
+    if (this.data) return { error: "exists" };
+    if (!GAMES[game]) return { error: `Unknown game "${game}".` };
+    const now = Date.now();
+    this.data = {
+      code, game, createdAt: now, updatedAt: now,
+      seats: [null, null],
+      gs: GAMES[game].create(),
+      speech: [], events: [], changes: [], version: 0, round: 1, score: [0, 0],
+      referee: { watch_token: watchToken, robots: [...robots], started_at: now },
+      reservation: { seat: "all", robots: Object.fromEntries(robots.map((r) => [r, now + this.reserveMs])) },
+    };
+    await this.save();
+    return { ok: true, expires_in_s: Math.round(this.reserveMs / 1000) };
+  }
+
+  isWatcher(token) {
+    const w = this.data?.referee?.watch_token;
+    return !!(w && typeof token === "string" && token === w);
+  }
+
   // The invite lifetime, which is also how long an invited robot's seat is held for it.
   get reserveMs() { return Number(this.env.INVITE_TTL_MS) || INVITE_TTL_MS; }
 
@@ -114,16 +138,18 @@ export class Room extends DurableObject {
     if (seat === -1) return { error: "This room is full. Ask for a new room code." };
     // An invited robot's seat is held for it. Anyone else is turned away until the invite runs out.
     const hold = this.activeReservation();
-    if (hold && hold.seat === seat) {
-      let claimed = false;
+    if (hold && (hold.seat === seat || hold.seat === "all")) {
+      let claimed = null;
       for (const robot of Object.keys(hold.robots)) {
-        if (await claimsReservation(this.env, robot, { kind, name, robot_key })) { claimed = true; break; }
+        if (await claimsReservation(this.env, robot, { kind, name, robot_key })) { claimed = robot; break; }
       }
       if (!claimed) {
         logEvent("join_reserved_refused", { kind });
         return { error: "That seat is reserved for a robot friend who was invited. Try again in a few minutes, or ask for a new room." };
       }
-      delete this.data.reservation;
+      // A referee match holds every seat: release only this robot's hold, the other stays reserved.
+      if (hold.seat === "all") { delete hold.robots[claimed]; if (!Object.keys(hold.robots).length) delete this.data.reservation; }
+      else delete this.data.reservation;
     }
     let player;
     if (kind === "human") {
@@ -163,9 +189,43 @@ export class Room extends DurableObject {
 
   async getState(token) {
     if (!this.data) return { error: "No room with that code. Rooms expire after 2 hours of quiet." };
+    if (this.isWatcher(token)) return { ok: true, state: this.watchView() };
     const seat = this.seatOf(token);
     this.touchAgent(seat);
     return { ok: true, state: this.viewFor(seat) };
+  }
+
+  // Referee's read-only view of a robot match: who is seated, whose turn, recent moves and speech.
+  // No seat tokens and no hidden boards (no ships, racks or secrets).
+  watchView() {
+    const d = this.data;
+    const g = this.game;
+    const over = g.isOver(d.gs);
+    const full = d.seats.every(Boolean);
+    const now = Date.now();
+    const hold = this.activeReservation();
+    const acting = d.seats.map((_, i) => g.needsAction(d.gs, i));
+    return {
+      room: d.code,
+      game: d.game,
+      game_title: g.title,
+      round: d.round,
+      status: over ? "finished" : full ? "playing" : "waiting_for_players",
+      watching: true,
+      robots_invited: d.referee?.robots || [],
+      robots_still_reserved: hold ? Object.keys(hold.robots) : [],
+      players: d.seats.map((s, i) => s && {
+        seat: i, name: s.name, kind: s.kind,
+        connected: s.kind === "agent" ? now - (s.lastSeen || 0) < AGENT_ONLINE_MS : null,
+        score: d.score[i],
+      }),
+      waiting_on: d.seats.map((s, i) => (acting[i] ? s?.name : null)).filter(Boolean),
+      winner: d.gs.winner === null || d.gs.winner === undefined ? null : { seat: d.gs.winner, name: d.seats[d.gs.winner]?.name },
+      recent: d.events.slice(-8).map((e) => e.text),
+      speech: d.speech.filter((b) => !b.cancelled).slice(-4).map((b) => ({ seat: b.seat, text: b.text })),
+      version: d.version || 0,
+      expires_at: new Date(Math.min(d.updatedAt + IDLE_MS, d.createdAt + MAX_AGE_MS)).toISOString(),
+    };
   }
 
   async move(token, move) {
