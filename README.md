@@ -256,6 +256,19 @@ npm run dev:site        # site on http://127.0.0.1:5178 (talks to the local work
 npm run test:local      # full scripted game against the local worker (also e2e-security; see its header for the extra instance with robot keys enforced)
 ```
 
+## Game history (admin, read-only)
+
+Each room leaves a short record in the `History` Durable Object (`worker/src/history.js`): game, room code, created and ended times, players as display name + role (human, pebble, reachy, coglet, agent), move count and the time of each move, the result of each round, reconnects (page sockets reopening, robots coming back after going quiet), rejected moves and other errors, and tiny anonymous page beacons from `web/js/shell.js` (errors, reconnects, screen size; rate limited in the page and per IP on the worker). No seat tokens, keys or IPs; the only names are the preset animal names and robot names. Kept 30 days, at most 500 rooms.
+
+```
+curl -H "Authorization: Bearer $ADMIN_KEY" https://game-table.danpillay87.workers.dev/api/admin/history          # recent rooms (?limit=1-200)
+curl -H "Authorization: Bearer $ADMIN_KEY" https://game-table.danpillay87.workers.dev/api/admin/history/OTTER-37 # one room, with move times
+```
+
+GET only (POST = 405), same `ADMIN_KEY` secret as the robot-match route, 30 reads a minute per IP. Test: `npm run test:history` (local worker; `LIVE_OK=1` plays one short Pebble game against the live one).
+
+**Pebble fallback.** In a room waiting for a robot friend, if nobody has sat down after about a minute the page offers a big "Play with Pebble instead?" button (and "Keep waiting", which asks again a minute later). Pebble takes the empty seat (websocket message `add_pebble`, seated humans only, never in a robot match or Animal, Vegetable or Mineral) and any robot seat hold is dropped.
+
 Deploy your own copy:
 
 ```bash

@@ -9,6 +9,7 @@ import { watchPage } from "./watch.js";
 export { Room } from "./room.js";
 export { Lobby } from "./lobby.js";
 export { Limiter } from "./limiter.js";
+export { History } from "./history.js";
 
 // Per client IP, per minute. Generous for a family (a child makes a handful of calls a minute) but
 // stops a script. [limit, window ms]. RATE_LIMIT_SCALE multiplies every limit (tests / emergencies).
@@ -19,6 +20,8 @@ const LIMITS = {
   get_state: [120, 60000],
   wait_for_invite: [40, 60000],
   admin: [6, 60000], // counted BEFORE the key check, so the admin key can't be guessed by brute force
+  admin_read: [30, 60000], // history reads (GET only), also counted before the key check
+  beacon: [20, 60000], // anonymous page beacons (errors, reconnects, viewport size)
   watch: [150, 60000], // spectator screens: one long-poll every few seconds each; room for a few screens per home
 };
 const WATCH_IDLE_MS = 10 * 60 * 1000; // /watch/live: a finished match stays on screen this long, then "waiting"
@@ -52,7 +55,7 @@ function makeApi(env, request) {
       if (houseBot && GAMES[game].noBot) return { error: "Pebble can't play this one yet. Invite a robot friend instead!" };
       for (let i = 0; i < 12; i++) {
         const code = makeRoomCode(Math.random, String(env.ROOM_CODE_STYLE || "").toLowerCase() === "short" ? "short" : "long");
-        const r = await stub(code).init({ code, game, houseBot: !!houseBot });
+        const r = await stub(code).init({ code, game, houseBot: !!houseBot, mode: kind });
         if (r.ok) {
           const j = await stub(code).join({ kind, name });
           return { ...j, code, play_url: env.SITE_URL ? `${env.SITE_URL}#/room/${code}` : undefined };
@@ -105,6 +108,7 @@ function makeApi(env, request) {
     },
     stub,
     lobby: () => env.LOBBY.get(env.LOBBY.idFromName("lobby")),
+    history: () => env.HISTORY.get(env.HISTORY.idFromName("history")),
   };
 }
 
@@ -153,6 +157,40 @@ export default {
       if (auth !== "ok") { logEvent("admin_denied", { ip: await ipTag(clientIp(request, env)) }); return json({ error: "Forbidden" }, 403); }
       const b = await request.json().catch(() => ({}));
       return reply(await api.startMatch({ game: b.game, robots: b.robots }));
+    }
+
+    // Admin: READ-ONLY game history. GET /api/admin/history (recent rooms) and /api/admin/history/<ROOM>.
+    // Same Bearer ADMIN_KEY as the robot-match route; no secret set = 404.
+    const ah = path.match(/^\/api\/admin\/history(?:\/([^/]+))?$/);
+    if (ah) {
+      if (!env.ADMIN_KEY) return json({ error: "Not found" }, 404);
+      if (request.method !== "GET") return json({ error: "GET only" }, 405);
+      const lim = await api.limit("admin_read");
+      if (lim) return reply(lim);
+      const auth = await adminStatus(env, request);
+      if (auth === "disabled") return json({ error: "Not found" }, 404);
+      if (auth !== "ok") { logEvent("admin_denied", { ip: await ipTag(clientIp(request, env)) }); return json({ error: "Forbidden" }, 403); }
+      const h = api.history();
+      if (ah[1]) {
+        const code = normalizeRoomCode(decodeURIComponent(ah[1]));
+        if (!code) return json({ error: 'Room codes look like "OTTER-37".' }, 400);
+        const r = await h.detail(code);
+        return json(r, r.ok ? 200 : 404);
+      }
+      return json(await h.list({ limit: url.searchParams.get("limit") }));
+    }
+
+    // Anonymous page beacon from shell.js: {room?, kind: error|reconnect|gaveup|viewport, msg?, w?, h?}.
+    // Sent with navigator.sendBeacon (text/plain, so no CORS preflight). Rate limited per IP; always 204.
+    if (path === "/api/beacon" && request.method === "POST") {
+      const lim = await api.limit("beacon");
+      if (lim) return new Response(null, { status: 429, headers: cors() });
+      const text = (await request.text().catch(() => "")).slice(0, 2000);
+      let b = {};
+      try { b = JSON.parse(text) || {}; } catch {}
+      const code = b.room ? normalizeRoomCode(String(b.room)) : null;
+      try { await api.history().beacon(code, { kind: String(b.kind || ""), msg: b.msg, w: b.w, h: b.h }); } catch {}
+      return new Response(null, { status: 204, headers: cors() });
     }
 
     // Spectator screen data (the site's #/watch/live and #/watch/<room> pages). Robot matches only,

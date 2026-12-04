@@ -303,11 +303,51 @@ async function closedRoomFlow(browser) {
   await ctx.close();
 }
 
+// "Play with Pebble instead?": a robot-friend room nobody joins offers Pebble after a while (shortened to
+// 0.8 s here with ?pebble_after_ms). The offer's buttons must be big and on screen at all five sizes;
+// "Keep waiting" hides it and it comes back later; "Play with Pebble" seats Pebble and starts the game.
+// Animal, Vegetable or Mineral (Pebble can't play it) never offers.
+async function pebbleOfferFlow(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  const q = `?${LIVE ? "" : `api=${encodeURIComponent(API)}&`}pebble_after_ms=800`;
+  await page.goto(SITE + q);
+  await page.click('.game-card[data-game="chess"]');
+  await page.click('[data-act="robot"]');
+  await page.waitForSelector(".room");
+  await page.waitForSelector(".pebble-offer", { timeout: 5000 });
+  const must = [".pebble-offer .po-yes", ".pebble-offer .po-wait"];
+  await checkAll(page, "chess", "pebble-offer", { primary: must, must });
+  const txt = await page.locator(".pebble-offer .po-yes").textContent();
+  assert(/Play with Pebble instead\?/.test(txt), "offer wording: " + txt);
+  await page.click(".pebble-offer .po-wait");
+  assert(!(await page.locator(".pebble-offer").count()), "Keep waiting hides the offer");
+  await page.waitForSelector(".pebble-offer", { timeout: 5000 });
+  log("  pebble offer: Keep waiting hides it, and it comes back later");
+  await page.click(".pebble-offer .po-yes");
+  await page.waitForFunction(() => document.querySelector(".friend .name")?.textContent === "Pebble", null, { timeout: 8000 });
+  await sleep(400);
+  assert(!(await page.locator(".pebble-offer").count()), "offer gone once Pebble sits down");
+  assert(!(await page.locator(".invite:not(.hidden)").count()), "invite card gone once Pebble sits down");
+  await page.waitForSelector(".cboard");
+  log("  pebble offer: Play with Pebble seated Pebble and the game started");
+  // AVM: Pebble can't play, so no offer even after waiting.
+  await page.goto(SITE + q);
+  await page.click('.game-card[data-game="avm"]');
+  await page.click('[data-act="robot"]');
+  await page.waitForSelector(".room");
+  await sleep(2000);
+  assert(!(await page.locator(".pebble-offer").count()), "no Pebble offer in Animal, Vegetable or Mineral");
+  log("  pebble offer: never shown in Animal, Vegetable or Mineral");
+  await ctx.close();
+}
+
 async function main() {
   log("Site:", SITE, "API:", API, "Games:", GAMES.join(", "));
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   let conn = null;
   try {
+    if (process.env.PEBBLE !== "off") await pebbleOfferFlow(browser);
     for (const game of GAMES) {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await ctx.newPage();

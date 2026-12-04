@@ -781,3 +781,28 @@ summary { min-height: 48px; display: flex; align-items: center; justify-content:
   .code-chip { padding: 8px 10px; }
   .code-chip b { font-size: clamp(11px, 3.9vw, 16px); letter-spacing: 0; }
 }
+
+/* "Play with Pebble instead?": offered when no friend has joined after about a minute (table.js).
+   Fixed to the bottom of the screen so its two big buttons are always reachable, never scrolled away. */
+.pebble-offer { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 22;
+  width: min(640px, calc(100vw - 24px)); box-sizing: border-box; padding: 14px 18px 18px;
+  display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center;
+  box-shadow: 0 18px 40px -16px rgba(73, 52, 110, 0.55); animation: rise 0.45s var(--ease-spring); }
+.pebble-offer .po-face { font-size: 44px; line-height: 1; }
+.pebble-offer h2 { margin: 0; font-size: 24px; font-weight: 600; }
+.pebble-offer p { margin: 2px 0 0; font-size: 17px; color: var(--ink-soft); }
+.pebble-offer .po-btns { grid-column: 1 / -1; display: flex; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+.pebble-offer .po-yes { flex: 2 1 240px; min-height: 64px; font-size: 22px; }
+.pebble-offer .po-wait { flex: 1 1 150px; min-height: 56px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .pebble-offer { bottom: 8px; padding: 8px 12px 10px; grid-template-columns: auto 1fr auto; }
+  .pebble-offer .po-face { font-size: 30px; }
+  .pebble-offer h2 { font-size: 18px; }
+  .pebble-offer p { display: none; }
+  .pebble-offer .po-btns { grid-column: auto; margin-top: 0; flex-wrap: nowrap; }
+  .pebble-offer .po-yes { flex: 0 0 auto; min-height: 52px; font-size: 18px; padding: 0 16px; }
+  .pebble-offer .po-wait { flex: 0 0 auto; min-height: 52px; font-size: 16px; padding: 0 14px; }
+}
+@media (max-width: 420px) {
+  .pebble-offer .po-yes { font-size: 19px; }
+}

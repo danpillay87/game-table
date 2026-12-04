@@ -4,7 +4,15 @@ import { avatarSVG } from "./avatar.js";
 import { sfx } from "./sound.js";
 import { API } from "./config.js";
 import { savedToken, Live } from "./net.js";
-import { shell, goLobby } from "./shell.js";
+import { shell, goLobby, beacon, beaconViewport } from "./shell.js";
+
+// Pebble fallback: if nobody has sat in the empty seat after this long, offer to play Pebble instead.
+// Tests can shorten it from the page address (?pebble_after_ms=...).
+export const PEBBLE_AFTER_MS = (() => {
+  try { const v = Number(new URLSearchParams(location.search).get("pebble_after_ms")); if (v >= 200 && v <= 600000) return v; } catch {}
+  return 60000;
+})();
+const NO_PEBBLE = new Set(["avm"]); // games Pebble can't play
 
 let activeTable = null;
 export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
@@ -96,6 +104,38 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
       bubble.textContent = `Tell your robot friend: “Join room ${st.room.replace("-", " ")}”`;
     } else if (opp && bubble.classList.contains("quiet")) bubble.classList.add("hidden");
     showSpeech(st);
+    pebbleCheck(st);
+  }
+
+  // ---------- "Play with Pebble instead?" ----------
+  let pebbleTimer = null, pebbleCard = null;
+  function hidePebble() { pebbleCard?.remove(); pebbleCard = null; }
+  function pebbleCheck(st) {
+    const waiting = !st.players[1 - seat] && st.status !== "finished" && !NO_PEBBLE.has(st.game);
+    if (!waiting) { clearTimeout(pebbleTimer); pebbleTimer = null; hidePebble(); return; }
+    if (!pebbleTimer && !pebbleCard) pebbleTimer = setTimeout(showPebble, PEBBLE_AFTER_MS);
+  }
+  function showPebble() {
+    pebbleTimer = null;
+    if (pebbleCard || !lastState || lastState.players[1 - seat]) return;
+    pebbleCard = h(`<div class="pebble-offer card" role="dialog" aria-labelledby="pebble-offer-t">
+      <div class="po-face" aria-hidden="true">🪨</div>
+      <div class="po-text"><h2 id="pebble-offer-t">No friend yet?</h2><p>Pebble would love to play with you!</p></div>
+      <div class="po-btns"><button class="btn lilac po-yes" data-a="pebble-yes">Play with Pebble instead?</button>
+      <button class="btn soft po-wait" data-a="pebble-wait">Keep waiting</button></div></div>`);
+    pebbleCard.querySelector('[data-a="pebble-yes"]').onclick = () => {
+      sfx.tap();
+      pebbleCard.querySelector('[data-a="pebble-yes"]').disabled = true;
+      live?.send({ type: "add_pebble" });
+      hidePebble();
+    };
+    pebbleCard.querySelector('[data-a="pebble-wait"]').onclick = () => {
+      sfx.tap();
+      hidePebble();
+      pebbleTimer = setTimeout(showPebble, PEBBLE_AFTER_MS); // ask again later if still nobody
+    };
+    root.append(pebbleCard);
+    sfx.pop?.();
   }
 
   // Tapping the bubble hushes the friend: the bubble goes, and the agent hears about it.
@@ -219,12 +259,18 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
     connCard.querySelector('[data-a="retry"]').focus();
   }
   function connect(code, token, { onState, onError, timing } = {}) {
+    beaconViewport();
+    let wasOnline = false, down = false;
     live = new Live(code, token, {
       timing,
       onState: (st) => { lastState = st; connLost(false); onState(st); },
       onError,
       onStatus: (s) => {
         root.dataset.conn = s;
+        // History beacons: one "reconnect" per outage, and "gaveup" if it never came back.
+        if (s === "online") { if (down) beacon("reconnect"); wasOnline = true; down = false; }
+        else if (s === "offline" && wasOnline) down = true;
+        else if (s === "gaveup") beacon("gaveup");
         if (s === "online") connLost(false);
         else if (s === "offline") { if (!connCard) banner("Reconnecting…", false, true); }
         else if (s === "gaveup") connLost(true);
@@ -241,7 +287,7 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
   return Object.assign(api, {
     root, $, renderChrome, banner, overlay, confetti, waitingCard, finish, connect,
     destroy() {
-      clearTimeout(bubbleTimer); clearTimeout(talkTimer); topMid.innerHTML = "";
+      clearTimeout(bubbleTimer); clearTimeout(talkTimer); clearTimeout(pebbleTimer); hidePebble(); topMid.innerHTML = "";
       live?.close(); connLost(false);
       if (shell.leaveGuard && api === activeTable) shell.leaveGuard = null;
     },

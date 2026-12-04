@@ -30,6 +30,11 @@ class_name = "Lobby"
 name = "LIMITER"
 class_name = "Limiter"
 
+# Game history (worker/src/history.js): short per-room records, 30 days / 500 rooms, admin read-only.
+[[durable_objects.bindings]]
+name = "HISTORY"
+class_name = "History"
+
 # SQLite-backed Durable Objects are available on the Workers free plan.
 [[migrations]]
 tag = "v1"
@@ -53,3 +58,7 @@ new_sqlite_classes = ["Lobby"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["Limiter"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["History"]

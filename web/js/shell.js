@@ -3,6 +3,7 @@
 // way back to the lobby with an optional friendly message. Every game gets this for free via
 // table.js; nothing here is game-specific.
 import { sfx } from "./sound.js";
+import { API } from "./config.js";
 
 export const shell = {
   // Set by the table while a game is on: returns true if leaving should ask first.
@@ -67,4 +68,40 @@ export async function backPressed() {
   if (document.querySelector(".scrim")) return; // a dialog is open: it has its own Back
   if (shell.leaveGuard?.() && !(await confirmLeave())) return;
   goLobby();
+}
+
+// ---------- tiny anonymous beacon (game history) ----------
+// Errors, reconnects and the screen size, so Dan can see what went wrong on Isaac's screen. No names,
+// no tokens: just the room code (if in a room), the kind, a short scrubbed message and the viewport.
+// Rate limited here (at most BEACON_MAX per page load, one per kind every BEACON_GAP_MS, the same
+// error text only once) and again on the worker (per IP). Never throws, never blocks the game.
+const BEACON_MAX = 15, BEACON_GAP_MS = 5000;
+const sent = { n: 0, last: {}, msgs: new Set(), rooms: new Set() };
+const roomNow = () => (location.hash.match(/^#\/room\/([^/?]+)/) || [])[1] || null;
+export function beacon(kind, msg) {
+  try {
+    const now = Date.now();
+    if (sent.n >= BEACON_MAX) return false;
+    if (now - (sent.last[kind] || 0) < BEACON_GAP_MS) return false;
+    const m = msg ? String(msg).replace(/https?:\/\/\S+|wss?:\/\/\S+/g, "[url]").replace(/token=[^&\s]+/g, "token=[x]").slice(0, 160) : undefined;
+    if (m && kind === "error") { if (sent.msgs.has(m)) return false; sent.msgs.add(m); }
+    sent.n++; sent.last[kind] = now;
+    const room = roomNow();
+    const body = JSON.stringify({ room: room ? decodeURIComponent(room) : null, kind, msg: m, w: innerWidth, h: innerHeight });
+    if (navigator.sendBeacon) return navigator.sendBeacon(`${API}/api/beacon`, body);
+    fetch(`${API}/api/beacon`, { method: "POST", body, keepalive: true, mode: "no-cors" }).catch(() => {});
+    return true;
+  } catch { return false; }
+}
+// Screen size once per room (and once for the lobby), so we can tell which layouts children use.
+export function beaconViewport() {
+  const key = roomNow() || "-";
+  if (sent.rooms.has(key)) return;
+  sent.rooms.add(key);
+  sent.last.viewport = 0;
+  beacon("viewport");
+}
+if (typeof window !== "undefined" && !/[?&]beacon=off/.test(location.search)) {
+  window.addEventListener("error", (e) => beacon("error", `${e.message || "error"} @${String(e.filename || "").split("/").pop()}:${e.lineno || 0}`));
+  window.addEventListener("unhandledrejection", (e) => beacon("error", `unhandled: ${e.reason?.message || e.reason || "?"}`));
 }

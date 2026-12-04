@@ -9,6 +9,7 @@ import { HUMAN_PLAYERS, AGENT_COLORS, cleanText, cleanName, makeToken, SAY_MAX }
 import { claimsReservation, GENERIC_NO_SEAT, logEvent } from "./security.js";
 import { INVITE_TTL_MS } from "./lobby.js";
 import { spectatorView, SPECTATE_GAMES } from "./spectate.js";
+import { roleOf } from "./history.js";
 
 const IDLE_MS = 2 * 60 * 60 * 1000; // rooms vanish after 2 hours without activity
 const MAX_AGE_MS = 24 * 60 * 60 * 1000; // and always within a day
@@ -41,6 +42,8 @@ export class Room extends DurableObject {
     if (!this.data) return this.ctx.storage.deleteAll();
     const expiry = Math.min(this.data.updatedAt + IDLE_MS, this.data.createdAt + MAX_AGE_MS);
     if (Date.now() < expiry) return this.ctx.storage.setAlarm(expiry);
+    this.hist({ type: "closed", why: "expired" });
+    await this.histChain;
     for (const ws of this.ctx.getWebSockets()) {
       try { ws.send(JSON.stringify({ type: "expired" })); ws.close(4000, "Room expired"); } catch {}
     }
@@ -56,8 +59,17 @@ export class Room extends DurableObject {
     return i === -1 ? null : i;
   }
 
+  // Game history (history.js): fire-and-forget, in order, never blocks or breaks a game.
+  hist(ev) {
+    if (!this.env.HISTORY || !this.data) return;
+    const code = this.data.code;
+    const stub = this._hist || (this._hist = this.env.HISTORY.get(this.env.HISTORY.idFromName("history")));
+    this.histChain = (this.histChain || Promise.resolve()).then(() => stub.record(code, ev)).catch(() => {});
+  }
+  histPlayer(seat) { const s = this.data.seats[seat]; if (s) this.hist({ type: "player", seat, name: s.name, role: roleOf(s) }); }
+
   // ---------- RPC methods called by the Worker ----------
-  async init({ code, game, houseBot }) {
+  async init({ code, game, houseBot, mode }) {
     if (this.data) return { error: "exists" };
     if (!GAMES[game]) return { error: `Unknown game "${game}".` };
     const now = Date.now();
@@ -74,6 +86,8 @@ export class Room extends DurableObject {
     };
     if (houseBot) this.data.seats[1] = { token: makeToken(), name: BOT.name, kind: "bot", color: BOT.color, avatar: BOT.avatar };
     await this.save();
+    this.hist({ type: "created", game, mode: houseBot ? "pebble" : mode || null });
+    if (houseBot) this.histPlayer(1);
     if (houseBot) this.scheduleBot();
     return { ok: true };
   }
@@ -94,6 +108,7 @@ export class Room extends DurableObject {
       reservation: { seat: "all", robots: Object.fromEntries(robots.map((r) => [r, now + this.reserveMs])) },
     };
     await this.save();
+    this.hist({ type: "created", game, mode: "robot_match" });
     return { ok: true, expires_in_s: Math.round(this.reserveMs / 1000) };
   }
 
@@ -166,8 +181,31 @@ export class Room extends DurableObject {
     this.pushEvent(seat, "joined the table", "joined");
     this.maybeStart();
     await this.save();
+    this.histPlayer(seat);
     this.broadcast();
     return { ok: true, token: player.token, seat, state: this.viewFor(seat) };
+  }
+
+  // Pebble fallback: the person sitting here waited and no friend came, so the practice friend takes
+  // the empty seat. Only a seated HUMAN may ask, only while a seat is empty, never in a robot match
+  // and never in a game Pebble can't play. Clears a robot's seat hold (the robot didn't come).
+  async addPebble(token) {
+    if (!this.data) return { error: "No room with that code." };
+    const seat = this.seatOf(token);
+    if (seat === null || this.data.seats[seat].kind !== "human") return { error: "Only the person at the table can ask Pebble to play." };
+    if (this.data.referee) return { error: "Pebble can't join a robot match." };
+    if (this.game.noBot) return { error: "Pebble can't play this one yet." };
+    const free = this.data.seats.findIndex((s) => s === null);
+    if (free === -1) return { error: "Both seats are already taken." };
+    delete this.data.reservation;
+    this.data.seats[free] = { token: makeToken(), name: BOT.name, kind: "bot", color: BOT.color, avatar: BOT.avatar };
+    this.pushEvent(free, "joined the table", "joined");
+    this.maybeStart();
+    await this.save();
+    this.histPlayer(free);
+    this.broadcast();
+    this.scheduleBot();
+    return { ok: true, seat: free };
   }
 
   async exists() { return { ok: !!this.data }; }
@@ -274,7 +312,8 @@ export class Room extends DurableObject {
     if (seat === null) return { error: "You're not seated in this room. Call join_room first and pass the token it returns." };
     this.touchAgent(seat);
     const res = this.game.applyMove(this.data.gs, seat, move, this.ctx_());
-    if (res.error) return { error: res.error, state: this.viewFor(seat) };
+    if (res.error) { this.hist({ type: "error", src: `move:${roleOf(this.data.seats[seat])}`, msg: res.error }); return { error: res.error, state: this.viewFor(seat) }; }
+    this.hist({ type: "move", seat });
     if (res.quiet) this.change(res.event?.kind || "move", seat, `${this.data.seats[seat].name} ${res.event?.text || "moved"}`);
     else this.afterMove(seat, res.event);
     await this.save();
@@ -355,6 +394,7 @@ export class Room extends DurableObject {
     this.data.round++;
     this.data.speech = [];
     this.pushEvent(seat, `started game ${this.data.round}`, "rematch");
+    this.hist({ type: "rematch", round: this.data.round });
     this.maybeStart();
     await this.save();
     this.broadcast();
@@ -455,7 +495,12 @@ export class Room extends DurableObject {
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment({ seat, token: seat === null ? null : url.searchParams.get("token") });
     pair[1].send(JSON.stringify({ type: "state", state: this.viewFor(seat) }));
-    if (seat !== null) { this.change("presence", seat, `${this.data.seats[seat].name} is at the table`); await this.save(); }
+    if (seat !== null) {
+      const seen = this.data.wsSeen || (this.data.wsSeen = {});
+      if (seen[seat]) this.hist({ type: "reconnect", seat, via: "page" });
+      seen[seat] = true;
+      this.change("presence", seat, `${this.data.seats[seat].name} is at the table`); await this.save();
+    }
     this.broadcast(); // presence changed
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
@@ -469,9 +514,13 @@ export class Room extends DurableObject {
     else if (msg.type === "resign") res = await this.resign(token);
     else if (msg.type === "rematch") res = await this.rematch(token);
     else if (msg.type === "hush") res = await this.hush(token);
+    else if (msg.type === "add_pebble") res = await this.addPebble(token);
     else if (msg.type === "ping") return ws.send(JSON.stringify({ type: "pong" }));
     else return;
-    if (res && res.error) ws.send(JSON.stringify({ type: "error", message: res.error }));
+    if (res && res.error) {
+      if (msg.type !== "move") this.hist({ type: "error", src: `ws:${msg.type}`, msg: res.error }); // move errors are recorded in move()
+      ws.send(JSON.stringify({ type: "error", message: res.error }));
+    }
   }
 
   async webSocketClose(ws) {
@@ -499,7 +548,12 @@ export class Room extends DurableObject {
 
   touchAgent(seat) {
     const p = seat === null ? null : this.data?.seats[seat];
-    if (p && p.kind === "agent") p.lastSeen = Date.now();
+    if (p && p.kind === "agent") {
+      const now = Date.now();
+      // A robot that had gone quiet for longer than "online" and is back counts as a reconnect.
+      if (p.lastSeen && now - p.lastSeen > AGENT_ONLINE_MS) this.hist({ type: "reconnect", seat, via: "agent" });
+      p.lastSeen = now;
+    }
   }
 
   afterMove(seat, event) {
@@ -519,6 +573,7 @@ export class Room extends DurableObject {
 
   finish() {
     const w = this.data.gs.winner;
+    this.hist({ type: "finished", round: this.data.round, winner_seat: w === 0 || w === 1 ? w : null, winner: w === 0 || w === 1 ? this.data.seats[w]?.name : null, draw: !(w === 0 || w === 1) });
     if (w === 0 || w === 1) { this.data.score[w]++; this.pushEvent(w, "won the game", "finished"); }
     else { this.data.events.push({ seat: null, text: "The game ended in a draw", at: Date.now() }); this.change("finished", null, "The game ended in a draw"); }
   }
@@ -559,6 +614,7 @@ export class Room extends DurableObject {
       const mv = this.game.botMove(this.data.gs, botSeat, Math.random, this.ctx_());
       const res = this.game.applyMove(this.data.gs, botSeat, mv, this.ctx_());
       if (!res.error) {
+        this.hist({ type: "move", seat: botSeat });
         this.afterMove(botSeat, res.event);
         await this.save();
         this.broadcast();
