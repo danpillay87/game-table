@@ -268,7 +268,7 @@ async function callTool(name, a, api) {
     case "say": return api.call(a.code, (r) => r.say(a.token, a.text));
     case "resign": return api.call(a.code, (r) => r.resign(a.token));
     case "word_helper": {
-      if (a.code && a.token && a.friend === true) return api.call(a.code, (r) => r.friendIdeas(a.token));
+      if (a.code && a.token && (a.friend === true || a.friend === "true")) return api.call(a.code, (r) => r.friendIdeas(a.token));
       if (a.code && a.token && !a.letters) return api.call(a.code, (r) => r.ideas(a.token, { contains: a.contains || "", max: Number(a.max) || 30 }));
       const letters = String(a.letters || "").toUpperCase().replace(/[^A-Z?*]/g, "").slice(0, 12);
       if (!letters) return { error: "Pass letters (like CATSERO), or code and token to use your rack." };
