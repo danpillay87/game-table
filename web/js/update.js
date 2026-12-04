@@ -1,4 +1,4 @@
-// "New version ready" bar. The page knows its own build id (<meta name="gt-build">, stamped in by
+// "New version ready" bar. (Any change to a file under web/ or shared/ gives the next build a new id.) The page knows its own build id (<meta name="gt-build">, stamped in by
 // scripts/build-site.mjs). version.json is tiny and fetched with no-store so it is always fresh;
 // if its build id differs from ours, a big friendly refresh bar appears. Tapping it reloads the
 // page on a new URL (?b=<new id>) so neither the page nor its scripts can come from an old cache.
