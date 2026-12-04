@@ -148,7 +148,7 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
             <button class="btn soft small" data-a="setword">Set</button><button class="btn soft small" data-a="randword">🎲 Pick one for me</button></div>
             <p class="muted">Or just draw anything and say "Yes, that's it!" when they get it.</p></details>`;
         // On a short screen the tools column scrolls: opening the form brings Set / Pick one for me into view.
-        wr.querySelector("details").addEventListener("toggle", (e) => { if (e.target.open) e.target.scrollIntoView({ block: "nearest" }); });
+        wr.querySelector("details")?.addEventListener("toggle", (e) => { if (e.target.open) e.target.scrollIntoView({ block: "nearest" }); });
       }
     } else {
       const mode = "guess:" + b.round;

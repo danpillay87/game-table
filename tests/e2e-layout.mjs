@@ -51,6 +51,12 @@ const PRIMARY = {
 
 const problems = [];
 const fail = (msg) => { problems.push(msg); console.log("  FAIL", msg); };
+// Any uncaught error in the page is a failure: a throw inside a render stops the game updating for the
+// child ("it kept dying", 4 Dec 2026: Guess My Doodle threw on every update once a guess came in).
+function watchErrors(page, label) {
+  page.on("pageerror", (e) => fail(`${label}: uncaught page error: ${String(e.message || e).slice(0, 200)}`));
+  return page;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function measure(page, boardSel, must = [], primary = []) {
@@ -82,7 +88,7 @@ async function measure(page, boardSel, must = [], primary = []) {
   }, [boardSel, must, primary]);
 }
 
-async function checkAll(page, game, state, { board = BOARD[game], landscapeBoard = true, must = [], primary = [], reach = true, prep = null } = {}) {
+async function checkAll(page, game, state, { board = BOARD[game.replace(/-vs-robot$/, "")], landscapeBoard = true, must = [], primary = [], reach = true, prep = null } = {}) {
   for (const vp of VIEWPORTS) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -309,7 +315,7 @@ async function closedRoomFlow(browser) {
 // Animal, Vegetable or Mineral (Pebble can't play it) never offers.
 async function pebbleOfferFlow(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  const page = await ctx.newPage();
+  const page = watchErrors(await ctx.newPage(), "pebble-offer");
   const q = `?${LIVE ? "" : `api=${encodeURIComponent(API)}&`}pebble_after_ms=800`;
   await page.goto(SITE + q);
   await page.click('.game-card[data-game="chess"]');
@@ -342,15 +348,64 @@ async function pebbleOfferFlow(browser) {
   await ctx.close();
 }
 
+// Against a ROBOT (an MCP agent) in every game: the agent joins and moves, then Back ("Leave this game?",
+// Keep playing / Yes leave, browser back/forward) and the finish card (Play again / Home / Look / Show result)
+// must all work at the five sizes, and the room must stay open for the robot (it can still read the state).
+async function robotPass(browser, game) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = watchErrors(await ctx.newPage(), `${game} vs robot`);
+  await page.goto(SITE + (LIVE ? "" : `?api=${encodeURIComponent(API)}&pebble_after_ms=600000`));
+  await page.click(`.game-card[data-game="${game}"]`);
+  await page.click('[data-act="robot"]');
+  await page.waitForSelector(".room");
+  const code = decodeURIComponent(page.url().split("#/room/")[1]);
+  const human = await page.evaluate((c) => JSON.parse(localStorage.getItem("gt.seats.v1"))[c].token, code);
+  const agent = await mcpTool("join_room", { code, name: "Tester" });
+  assert(agent.token, `${game}: robot joined`);
+  await page.waitForFunction(() => document.querySelector(".friend .name")?.textContent === "Tester", null, { timeout: 10000 });
+  // Make the robot actually do something the page has to render.
+  if (game === "doodle") {
+    const d = await mcpTool("make_move", { code, token: human, move: { stroke: { p: [[10, 10], [60, 60], [80, 20]] } } });
+    assert(d.ok, "human stroke: " + JSON.stringify(d).slice(0, 200));
+    const g = await mcpTool("make_move", { code, token: agent.token, move: { guess: "a cat" } });
+    assert(g.ok, "robot guess: " + JSON.stringify(g).slice(0, 200));
+    await page.waitForFunction(() => /cat/.test(document.body.textContent), null, { timeout: 8000 });
+  } else if (game === "chess") {
+    await mcpTool("make_move", { code, token: human, move: "e2e4" });
+    const m = await mcpTool("make_move", { code, token: agent.token, move: "e7e5" });
+    assert(m.ok, "robot chess move: " + JSON.stringify(m).slice(0, 200));
+  } else if (game === "battleships") {
+    await page.waitForSelector(".tray");
+    await page.click('[data-a="ready"]');
+    const st = await mcpTool("get_state", { code, token: agent.token });
+    const lm = st.state?.legal_moves || st.legal_moves || [];
+    if (lm.length) await mcpTool("make_move", { code, token: agent.token, move: lm[0] });
+  }
+  await sleep(1200);
+  await checkAll(page, game, "vs-robot-playing", { board: BOARD[game] === ".avmcard" ? ".board-wrap" : BOARD[game], reach: false });
+  await leaveFlow(page, `${game}-vs-robot`);
+  // The robot can still see the room after the child left (leaving never closes it).
+  const after = await mcpTool("get_state", { code, token: agent.token });
+  assert(after.ok !== false && !after.error, `${game}: room still open for the robot after the child left: ${JSON.stringify(after).slice(0, 160)}`);
+  await page.evaluate((c) => { location.hash = "#/room/" + c; }, code);
+  await page.waitForSelector('.room[data-conn="online"]');
+  await finishFlow(page, `${game}-vs-robot`, code);
+  const again = await mcpTool("get_state", { code, token: agent.token });
+  assert(!again.error && (again.state || again).status !== "finished", `${game}: Play again started a new game for the robot too`);
+  log(`  ${game} vs robot: moves rendered, Back/Leave, room kept for the robot, finish card, Play again restarted it for both`);
+  await ctx.close();
+}
+
 async function main() {
   log("Site:", SITE, "API:", API, "Games:", GAMES.join(", "));
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   let conn = null;
   try {
     if (process.env.PEBBLE !== "off") await pebbleOfferFlow(browser);
+    if (process.env.ROBOT_PASS !== "off") for (const game of GAMES) { log(`${game} vs robot`); await robotPass(browser, game); }
     for (const game of GAMES) {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-      const page = await ctx.newPage();
+      const page = watchErrors(await ctx.newPage(), game);
       log(game);
       const code = await openGame(page, game);
       if (game === "avm") {
