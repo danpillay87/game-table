@@ -194,3 +194,8 @@
   .room.game-words .score-card .bag, .room.game-words .plays-title, .room.game-words .plays, .room.game-words .legend { display: none; }
   .room.game-words .score-card .link-btn { font-size: 14px; padding: 0 6px; line-height: 1.15; }
 }
+
+/* Pebble hint: the letters of one easy word glow (4 Dec 2026) */
+.rtile.hint .tile { box-shadow: 0 3px 0 #d6b874, 0 0 0 4px #ffc94d, 0 0 16px 4px rgba(255, 201, 77, 0.8); animation: hint-glow 1.2s ease-in-out infinite alternate; }
+@keyframes hint-glow { from { transform: translateY(0); } to { transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .rtile.hint .tile { animation: none; } }

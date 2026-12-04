@@ -142,7 +142,7 @@ export const TOOLS = [
   },
   {
     name: "word_helper",
-    description: "Word Tiles helper: list words you can make. Pass code+token to use your own rack, or letters (use ? for a star tile). Optional contains = letters already on the board that the word must use. Points are base tile points, before bonus squares.",
+    description: "Word Tiles helper: list words you can make. Pass code+token to use your own rack, or letters (use ? for a star tile). Optional contains = letters already on the board that the word must use. Points are base tile points, before bonus squares. ONLY when the child you are playing asks for help: pass code+token+friend:true to get THEIR letters and a few short 2-4 letter words to suggest (read the letters out, suggest one or two words, never play for them).",
     inputSchema: {
       type: "object",
       properties: {
@@ -150,6 +150,7 @@ export const TOOLS = [
         letters: { type: "string", description: "Your letters, e.g. CATSERO or CATS?RO. Not needed if you pass code+token." },
         contains: { type: "string", description: "Letters from the board the word must include, e.g. X." },
         max: { type: "number", default: 30 },
+        friend: { type: "boolean", description: "true = help the child you are playing: their letters and short words. Only when they ask." },
       },
     },
     annotations: { readOnlyHint: true },
@@ -267,6 +268,7 @@ async function callTool(name, a, api) {
     case "say": return api.call(a.code, (r) => r.say(a.token, a.text));
     case "resign": return api.call(a.code, (r) => r.resign(a.token));
     case "word_helper": {
+      if (a.code && a.token && a.friend === true) return api.call(a.code, (r) => r.friendIdeas(a.token));
       if (a.code && a.token && !a.letters) return api.call(a.code, (r) => r.ideas(a.token, { contains: a.contains || "", max: Number(a.max) || 30 }));
       const letters = String(a.letters || "").toUpperCase().replace(/[^A-Z?*]/g, "").slice(0, 12);
       if (!letters) return { error: "Pass letters (like CATSERO), or code and token to use your rack." };

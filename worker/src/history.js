@@ -17,6 +17,10 @@ const MAX_MOVE_TIMES = 600;
 const MAX_ERRORS = 20;
 const MAX_CLIENT = 40;
 const MAX_SITE_EVENTS = 500;
+const MAX_ROBOT_EVENTS = 20000;
+// Robot log lines copied in nightly from the linode (Reachy's journal, Coglet's bridge events).
+export const ROBOT_KINDS = ["game", "address_gate", "session_start", "session_close", "session_error", "interrupted", "error", "wake", "stall"];
+const HICCUP_KINDS = ["session_close", "session_error", "interrupted", "error", "stall"];
 
 // Strip anything that could carry a secret or be long and noisy: URLs, token=..., long ids.
 export function scrub(s, max = 160) {
@@ -49,6 +53,9 @@ export class History extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, created_at INTEGER, updated_at INTEGER, doc TEXT)`);
     this.sql.exec(`CREATE INDEX IF NOT EXISTS rooms_created ON rooms(created_at)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS site_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, detail TEXT)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS robot_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, robot TEXT, kind TEXT, text TEXT, room TEXT)`);
+    this.sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS robot_events_u ON robot_events(robot, at, kind, text)`);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS robot_events_at ON robot_events(at)`);
   }
 
   get retainMs() { return Number(this.env.HISTORY_RETAIN_MS) > 0 ? Number(this.env.HISTORY_RETAIN_MS) : RETAIN_MS; }
@@ -69,6 +76,8 @@ export class History extends DurableObject {
     this.sql.exec(`DELETE FROM rooms WHERE code NOT IN (SELECT code FROM rooms ORDER BY created_at DESC LIMIT ?)`, this.maxRooms);
     this.sql.exec(`DELETE FROM site_events WHERE at < ?`, Date.now() - this.retainMs);
     this.sql.exec(`DELETE FROM site_events WHERE id NOT IN (SELECT id FROM site_events ORDER BY id DESC LIMIT ?)`, MAX_SITE_EVENTS);
+    this.sql.exec(`DELETE FROM robot_events WHERE at < ?`, Date.now() - this.retainMs);
+    this.sql.exec(`DELETE FROM robot_events WHERE id NOT IN (SELECT id FROM robot_events ORDER BY at DESC LIMIT ?)`, MAX_ROBOT_EVENTS);
   }
 
   // One call per room event, from the Room Durable Object. `ev` is one of:
@@ -166,6 +175,36 @@ export class History extends DurableObject {
     return null;
   }
 
+  // Nightly copy of robot logs (admin ingest route). Each event: {robot, at (ms), kind, text, room?}.
+  // Unknown robots/kinds and anything outside the retention window are skipped; repeats are ignored.
+  async ingest(events) {
+    const now = Date.now();
+    let added = 0, skipped = 0;
+    for (const e of (Array.isArray(events) ? events : []).slice(0, 2000)) {
+      const robot = String(e?.robot || "").toLowerCase();
+      const at = Math.round(Number(e?.at));
+      if (!["reachy", "coglet"].includes(robot) || !ROBOT_KINDS.includes(e?.kind) || !(at > now - this.retainMs && at < now + 3600e3)) { skipped++; continue; }
+      const room = /^[A-Z]+(-[A-Z]+)?-\d{2}$/.test(String(e.room || "")) ? e.room : null;
+      this.sql.exec(`INSERT OR IGNORE INTO robot_events (at, robot, kind, text, room) VALUES (?, ?, ?, ?, ?)`, at, robot, e.kind, scrub(e.text, 120), room);
+      if (this.sql.exec(`SELECT changes() AS c`).one().c) added++; else skipped++;
+    }
+    this.prune();
+    return { ok: true, added, skipped };
+  }
+
+  // Robot log lines for one room: by room code when the line had one, else by time while that robot sat in it.
+  robotLog(doc, { limit = 200 } = {}) {
+    const robots = doc.players.filter((p) => p && (p.role === "reachy" || p.role === "coglet")).map((p) => p.role);
+    if (!robots.length) return [];
+    const from = doc.created_at - 60e3;
+    const to = (doc.ended_at || doc.closed_at || doc.updated_at || doc.created_at) + 120e3;
+    return this.sql.exec(`SELECT at, robot, kind, text FROM robot_events WHERE (room = ?) OR (room IS NULL AND at BETWEEN ? AND ? AND robot IN (${robots.map(() => "?").join(",")})) ORDER BY at LIMIT ?`,
+      doc.room, from, to, ...robots, limit).toArray().map((r) => ({ ...r, at: iso(r.at) }));
+  }
+  hiccups(doc) {
+    return this.robotLog(doc, { limit: 500 }).filter((e) => HICCUP_KINDS.includes(e.kind)).length;
+  }
+
   // ----- admin reads -----
   async list({ limit = 50 } = {}) {
     const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
@@ -174,7 +213,8 @@ export class History extends DurableObject {
     const site = this.sql.exec(`SELECT detail FROM site_events ORDER BY id DESC LIMIT 30`).toArray().map((r) => withIso(JSON.parse(r.detail)));
     return {
       ok: true, total_rooms: total, retention: { days: Math.round(this.retainMs / 864e5), max_rooms: this.maxRooms },
-      rooms: rows.map((r) => summary(JSON.parse(r.doc))),
+      rooms: rows.map((r) => { const d = JSON.parse(r.doc); return { ...summary(d), shown_errors: d.client.filter((c) => c.kind === "shown_error").length, robot_hiccups: this.hiccups(d) }; }),
+      robot_events: this.sql.exec(`SELECT COUNT(*) AS c, MAX(at) AS last FROM robot_events`).toArray().map((r) => ({ total: r.c, last_at: iso(r.last) }))[0],
       site_events: site,
     };
   }
@@ -190,6 +230,7 @@ export class History extends DurableObject {
       move_times: doc.move_times.map(([dt, seat]) => ({ at: iso(t0 + dt), seat, player: doc.players[seat]?.name ?? null })),
       error_log: doc.errors.map((e) => ({ ...e, at: iso(e.at) })),
       client: doc.client.map(withIso),
+      robot_log: this.robotLog(doc),
       closed_why: doc.closed_why || null,
     };
   }

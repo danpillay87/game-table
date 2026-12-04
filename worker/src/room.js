@@ -431,6 +431,29 @@ export class Room extends DurableObject {
     return { ok: true, letters: rack, contains: contains.toUpperCase(), words };
   }
 
+  // Word Tiles: a robot helping the CHILD it plays (when the child asks): the human's letters and a few short
+  // 2-4 letter words. Only an agent seat, only when the other seat is a person (never in robot matches or vs Pebble).
+  async friendIdeas(token) {
+    if (!this.data) return { error: "No room with that code." };
+    const seat = this.seatOf(token);
+    if (seat === null) return { error: "You're not seated in this room." };
+    if (this.data.game !== "word-tiles") return { error: "word_helper is for Word Tiles." };
+    const other = this.data.seats[1 - seat];
+    if (this.data.seats[seat]?.kind !== "agent" || other?.kind !== "human") return { error: "friend help is only for a robot playing a person." };
+    this.touchAgent(seat);
+    const rack = this.data.gs.racks[1 - seat].join("");
+    // Real letters first (a star tile makes odd words); the star only if that leaves almost nothing.
+    const short = (letters) => dict.find(letters, { max: 60, values: TILE_VALUES, maxLen: 4 }).filter((w) => w.word.length >= 2 && w.word.length <= 4);
+    let all = short(rack.replace(/\?/g, ""));
+    if (all.length < 2) all = short(rack);
+    all.sort((x, y) => Math.abs(x.word.length - 3) - Math.abs(y.word.length - 3) || y.points - x.points);
+    return {
+      ok: true, friend: other.name, their_letters: rack.split("").map((l) => (l === "?" ? "star" : l)).join(", "),
+      short_words: all.slice(0, 4).map((w) => w.word.toUpperCase()),
+      how_to_help: "Read their letters out slowly, then suggest one or two of these words. Let them find where it goes. Never move for them.",
+    };
+  }
+
   // Long-poll: resolves when it's this seat's turn, the game ends, or timeout.
   async waitForTurn(token, timeoutMs) {
     if (!this.data) return { error: "No room with that code." };

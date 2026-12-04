@@ -44,7 +44,7 @@ const BOARD = { battleships: ".board-wrap > .board", chess: ".cboard", "word-til
 const PRIMARY = {
   battleships: { placing: ['[data-a="ready"]', '[data-a="turn"]', '[data-a="shuffle"]'], playing: [] },
   chess: { playing: [".give-up"] },
-  "word-tiles": { playing: ['[data-a="play"]', '[data-a="recall"]', '[data-a="shuffle"]', '[data-a="ideas"]', '[data-a="swap"]', '[data-a="pass"]', ".give-up"] },
+  "word-tiles": { playing: ['[data-a="play"]', '[data-a="recall"]', '[data-a="shuffle"]', '[data-a="ideas"]:not([hidden]), [data-a="hint"]:not([hidden])', '[data-a="swap"]', '[data-a="pass"]', ".give-up"] },
   doodle: { playing: [".give-up", '[data-a="undo"]', '[data-a="clear"]', '[data-a="done"]'] },
   avm: { waiting: [".invite-btn"], playing: [".give-up"] },
 };

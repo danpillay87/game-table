@@ -42,6 +42,7 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
         <button class="btn soft small" data-a="recall" title="Take your tiles back">↩ <span class="long">Take back</span><span class="short">Undo</span></button>
         <button class="btn soft small" data-a="shuffle" title="Mix up your letters">🔀 <span class="long">Shuffle</span><span class="short">Mix</span></button>
         <button class="btn soft small" data-a="ideas" title="Words you could make">💡 Ideas</button>
+        <button class="btn small" data-a="hint" title="Show me one easy word" hidden>⭐ Hint</button>
         <button class="btn soft small" data-a="swap">Swap</button>
         <button class="btn soft small" data-a="pass">Pass</button>
       </div>
@@ -60,6 +61,7 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
   let rack = [];            // [{ id, l }] in display order
   let placed = [];          // tentative: [{ id, r, c, l, star }]
   let sel = null;           // selected rack tile id
+  let hintIds = new Set();  // Pebble games: rack tiles that spell the hinted word (glow until a tile moves)
   let swapMode = false, swapSel = new Set();
   let nextId = 1;
 
@@ -83,7 +85,7 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
   }
 
   function renderRack() {
-    rackEl.innerHTML = rack.map((t) => `<button class="rtile ${sel === t.id ? "sel" : ""} ${swapSel.has(t.id) ? "swap-sel" : ""}" data-id="${t.id}" aria-label="${t.l === "?" ? "star tile" : t.l}">${tileHTML(t.l, false)}</button>`).join("")
+    rackEl.innerHTML = rack.map((t) => `<button class="rtile ${sel === t.id ? "sel" : ""} ${swapSel.has(t.id) ? "swap-sel" : ""} ${hintIds.has(t.id) ? "hint" : ""}" data-id="${t.id}" aria-label="${t.l === "?" ? "star tile" : t.l}">${tileHTML(t.l, false)}</button>`).join("")
       + Array.from({ length: Math.max(0, RACK - rack.length - placed.length) }, () => `<span class="rslot"></span>`).join("");
   }
 
@@ -146,6 +148,11 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
     for (const a of ["swap", "pass"]) $(`[data-a="${a}"]`).disabled = !myTurn || swapMode;
     $('[data-a="swap"]').disabled = !myTurn || !b.can_swap || swapMode;
     $('[data-a="ideas"]').disabled = st.status !== "playing";
+    // Playing Pebble: a big friendly Hint that lights up one easy word in the rack.
+    const vsPebble = (st.players || []).some((p) => p && p.seat !== seat && p.kind === "bot");
+    $('[data-a="hint"]').hidden = !vsPebble;
+    $('[data-a="ideas"]').hidden = vsPebble; // same space: Hint is the easy version of Ideas
+    $('[data-a="hint"]').disabled = !myTurn || st.status !== "playing";
     $(".w-actions").hidden = swapMode;
     $(".swap-bar").hidden = !swapMode;
   }
@@ -161,6 +168,7 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
     const taken = new Set(st.board.tiles.map((t) => t.row * SIZE + t.col));
     placed = placed.filter((p) => !taken.has(p.r * SIZE + p.c));
     syncRack(st.board.your_rack);
+    if (!st.your_turn) hintIds.clear();
     state = st;
     table.renderChrome(st, { thinking: st.status === "playing" && !st.your_turn });
     renderBoard(st, fresh);
@@ -246,6 +254,7 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
   $(".rack-card").addEventListener("click", async (e) => {
     const a = e.target.closest("[data-a]")?.dataset.a;
     if (!a || !state) return;
+    if (a !== "hint" && hintIds.size && a !== "ideas") hintIds.clear();
     if (a === "play") {
       if (!state.your_turn) return toast(`It's ${state.players[1 - seat]?.name || "your friend"}'s turn`);
       pending = true;
@@ -271,6 +280,21 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
         <button class="btn" data-a="yes">Yes, pass</button><button class="btn soft" data-a="no">Keep thinking</button></div>`, "confirm-o");
       o.querySelector('[data-a="yes"]').onclick = () => { overlay(null); recall(); live.send({ type: "move", move: "pass" }); };
       o.querySelector('[data-a="no"]').onclick = () => overlay(null);
+    } else if (a === "hint") {
+      recall();
+      const r = await fetch(`${API}/api/rooms/${encodeURIComponent(code)}/ideas?token=${token}`).then((x) => x.json()).catch(() => null);
+      const pick = easyWord(r?.words || []);
+      hintIds = new Set();
+      if (pick) {
+        const pool = rack.slice();
+        for (const ch of pick.word.toUpperCase()) {
+          const i = pool.findIndex((t) => t.l === ch) >= 0 ? pool.findIndex((t) => t.l === ch) : pool.findIndex((t) => t.l === "?");
+          if (i >= 0) { hintIds.add(pool[i].id); pool.splice(i, 1); }
+        }
+        sfx.tap();
+        toast(`Try the word ${pick.word.toUpperCase()}! The glowing letters spell it.`, 4500);
+      } else toast("No easy word this time. Try swapping some letters!", 4000);
+      renderBoard(state, new Set()); renderRack(); preview();
     } else if (a === "ideas") {
       const r = await fetch(`${API}/api/rooms/${encodeURIComponent(code)}/ideas?token=${token}`).then((x) => x.json()).catch(() => null);
       const words = (r?.words || []).filter((w) => w.word.length >= 3 && w.word.length <= 6).sort((x, y) => Math.abs(x.word.length - 4) - Math.abs(y.word.length - 4) || y.points - x.points).slice(0, 6);
@@ -281,6 +305,16 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
       o.querySelector('[data-a="close"]').onclick = () => overlay(null);
     }
   });
+
+  // One easy word for a 6-year-old: 3 letters first, then 2 or 4, most points among those.
+  function easyWord(words) {
+    const real = rack.map((t) => t.l).filter((l) => l !== "?").join("");
+    const noStar = (w) => { let pool = real; for (const ch of w.toUpperCase()) { const i = pool.indexOf(ch); if (i < 0) return false; pool = pool.slice(0, i) + pool.slice(i + 1); } return true; };
+    const short = words.filter((w) => w.word.length >= 2 && w.word.length <= 4);
+    const ok = short.filter((w) => noStar(w.word)).length ? short.filter((w) => noStar(w.word)) : short;
+    ok.sort((x, y) => Math.abs(x.word.length - 3) - Math.abs(y.word.length - 3) || y.points - x.points);
+    return ok[0] || null;
+  }
 
   $(".give-up").onclick = () => {
     const o = overlay(`<div class="card"><h2>Give up?</h2><p>Your friend will win this game. You can start a new one straight after.</p>

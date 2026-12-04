@@ -1,5 +1,5 @@
 import { HUMAN_PLAYERS, normalizeRoomCode } from "../shared/util.js";
-import { createRoom, joinRoom, savedToken, saveToken } from "./net.js";
+import { createRoom, joinRoom, savedToken, saveToken, fetchJSON } from "./net.js";
 import { setSound, soundOn, sfx } from "./sound.js";
 import { API } from "./config.js";
 import { shell, sheet, goLobby, takeFlash, backPressed, showError, hideError, friendly, busy } from "./shell.js";
@@ -107,6 +107,7 @@ async function lobby() {
   const el = h(`<section class="lobby">
     ${flash ? `<div class="flash card" role="status"><span aria-hidden="true">👋</span> ${esc(flash)}</div>` : ""}
     <div class="hero"><h1>Pull up a chair!</h1><p>Pick a game. Your robot friend is ready to play.</p></div>
+    ${quickHTML()}
     <div class="games">${CARDS.map((c) => `
       <button class="game-card ${c.live ? "" : "soon"}" data-game="${c.id}" ${c.live ? "" : 'aria-disabled="true"'}>
         <span class="ribbon ${c.live ? "live" : ""}">${c.live ? "Ready to play" : "Coming soon"}</span>
@@ -120,7 +121,85 @@ async function lobby() {
     sfx.tap();
     setupSheet(c);
   }));
+  wireQuick(el);
   app.replaceChildren(el);
+}
+
+// ---------- one-tap play: "Play with Reachy / Coglet / Pebble" ----------
+// One tap makes a room for the chosen game and invites the friend. The game is the last one played (tap
+// "change" to pick another). Robot status comes from /api/robots: ready, busy in another game, or asleep.
+const QUICK = [
+  { id: "reachy", name: "Reachy", icon: "🤖" },
+  { id: "coglet", name: "Coglet", icon: "👾" },
+  { id: "pebble", name: "Pebble", icon: "🪨" },
+];
+const STATUS = { ready: "Ready to play", busy: "Busy in a game", asleep: "Asleep - ask a grown-up to wake it" };
+const quickGame = () => CARDS.find((c) => c.id === localStorage.getItem("gt.lastGame")) || CARDS[0];
+function quickHTML() {
+  const g = quickGame();
+  return `<div class="quick card">
+    <div class="q-game"><span>Game: <b class="q-title">${esc(g.title)}</b></span><button class="btn soft small q-change" type="button">Change game</button></div>
+    <div class="q-row">${QUICK.map((q) => `<button class="btn quick-btn ${q.id === "pebble" ? "lilac" : ""}" type="button" data-quick="${q.id}">
+      <span class="q-name">${q.icon} Play with ${q.name}</span><small class="q-status" data-status="${q.id === "pebble" ? "ready" : "?"}">${q.id === "pebble" ? "Always ready" : "Checking…"}</small></button>`).join("")}</div>
+  </div>`;
+}
+function wireQuick(el) {
+  const box = el.querySelector(".quick");
+  if (!box) return;
+  const status = {};
+  const show = () => {
+    const g = quickGame();
+    box.querySelector(".q-title").textContent = g.title;
+    const pb = box.querySelector('[data-quick="pebble"]');
+    pb.querySelector(".q-status").textContent = g.id === "avm" ? "Pebble can't play this one" : "Always ready";
+  };
+  box.querySelector(".q-change").onclick = () => {
+    sfx.tap();
+    const i = CARDS.findIndex((c) => c.id === quickGame().id);
+    localStorage.setItem("gt.lastGame", CARDS[(i + 1) % CARDS.length].id);
+    show();
+  };
+  const me0 = nav;
+  const poll = async () => {
+    try {
+      const r = await fetchJSON(`${API}/api/robots`);
+      for (const [id, st] of Object.entries(r?.robots || {})) {
+        status[id] = st;
+        const b = box.querySelector(`[data-quick="${id}"] .q-status`);
+        if (b) { b.textContent = STATUS[st] || st; b.dataset.status = st; }
+      }
+    } catch { box.querySelectorAll('.q-status[data-status="?"]').forEach((b) => (b.textContent = "Tap to try")); }
+    if (me0 === nav && document.body.contains(box)) setTimeout(poll, 20000);
+  };
+  poll();
+  show();
+  box.querySelectorAll("[data-quick]").forEach((btn) => btn.addEventListener("click", () => { sfx.tap(); quickPlay(btn, status); }));
+}
+async function quickPlay(btn, status) {
+  const who = QUICK.find((q) => q.id === btn.dataset.quick);
+  const g = quickGame();
+  hideError();
+  if (who.id === "pebble" && g.id === "avm") { showError("Pebble can't play Animal, Vegetable or Mineral - try Reachy or Coglet?"); return; }
+  if (status[who.id] === "busy") { showError(`${who.name} is busy in another game - try ${who.id === "reachy" ? "Coglet" : "Reachy"} or Pebble?`); return; }
+  const done = busy(btn, who.id === "pebble" ? "Asking Pebble…" : "Making your room…");
+  const again = () => quickPlay(btn, status);
+  try {
+    const r = await createRoom(g.id, myPick().name, who.id === "pebble");
+    if (r.error) { showError(r.error, { retry: again }); return; }
+    saveToken(r.code, r.token);
+    localStorage.setItem("gt.lastGame", g.id);
+    let problem = null;
+    if (who.id !== "pebble") {
+      const j = await fetchJSON(API + "/api/call", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "invite_robot", arguments: { room: r.code, robot: who.id, seat_token: r.token } }) }).catch((e) => ({ error: String(e?.message || e) }));
+      if (!j?.ok) problem = friendly(j?.error || "timeout");
+    }
+    shell.cameFromLobby = true;
+    location.hash = `#/room/${r.code}`;
+    if (problem) setTimeout(() => showError(problem), 400); // in the room: the invite buttons and Pebble are right there
+  } catch (e) {
+    showError(friendly(e) === "Nothing came back - tap to try again" ? e : "offline: network", { retry: again });
+  } finally { done(); }
 }
 
 function pickerHTML() {
@@ -167,6 +246,7 @@ function setupSheet(game) {
       const r = act === "join" ? await joinRoom(code, me.name, savedToken(code)) : await createRoom(game.id, me.name, act === "pebble");
       if (r.error) { showError(r.error, { retry: /slow|too many/i.test(r.error) ? null : () => go(act) }); return; }
       saveToken(r.code, r.token);
+      if (act !== "join") localStorage.setItem("gt.lastGame", game.id);
       enterRoom(s, r.code);
     } catch (e) {
       showError(friendly(e) === "Nothing came back - tap to try again" ? e : "offline: network", { retry: () => go(act) });
@@ -224,6 +304,16 @@ async function room(rawCode) {
   current = mount({ app, topMid, code, token, initial: r.state, toast, h, esc });
 }
 
+// Grown-ups' history page. Its code is only downloaded when #/history is opened.
+async function historyPage() {
+  const me = nav;
+  let mount;
+  try { mount = (await import("./history.js")).mountHistory; } catch { window.__gtReady = true; app.replaceChildren(offlineView(() => location.reload(), { back: true })); return; }
+  if (me !== nav) return;
+  window.__gtReady = true;
+  current = mount({ app, h, esc });
+}
+
 // Spectator screen. Its code is only downloaded when a watch link is opened.
 async function watch(target) {
   const me = nav;
@@ -243,12 +333,15 @@ function route() {
   const m = location.hash.match(/^#\/room\/([^/?]+)/);
   // The big-screen spectator page for robot matches: #/watch/live (follows the newest) or #/watch/<room>.
   const w = !m && location.hash.match(/^#\/watch\/([^/?]+)/);
+  // Grown-ups' game history: #/history (needs the admin key once).
+  const hi = !m && !w && /^#\/history\/?$/.test(location.hash);
   // Every screen but the lobby gets the big Back button in place of the logo.
-  backBtn.hidden = !m && !w;
-  brand.hidden = !!(m || w);
+  backBtn.hidden = !m && !w && !hi;
+  brand.hidden = !!(m || w || hi);
   document.body.classList.toggle("in-room", !!m);
   document.body.classList.toggle("watching", !!w);
-  if (w) watch(decodeURIComponent(w[1]));
+  if (hi) historyPage();
+  else if (w) watch(decodeURIComponent(w[1]));
   else if (m) room(decodeURIComponent(m[1]));
   else { shell.cameFromLobby = false; lobby(); }
   app.focus({ preventScroll: true });

@@ -16,7 +16,10 @@
     "test:rules": "node scripts/build-wordlist.mjs && node tests/rules.mjs",
     "build:words": "node scripts/build-wordlist.mjs",
     "test:layout": "node tests/e2e-layout.mjs",
-    "test:build": "node tests/build-site.mjs"
+    "test:build": "node tests/build-site.mjs",
+    "test:errors": "node tests/e2e-errors.mjs",
+    "test:home": "node tests/e2e-home.mjs",
+    "test:word-help": "node tests/e2e-word-help.mjs"
   },
   "keywords": [],
   "author": "",

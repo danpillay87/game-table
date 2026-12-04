@@ -826,3 +826,40 @@ summary { min-height: 48px; display: flex; align-items: center; justify-content:
 .spin { width: 18px; height: 18px; border-radius: 50%; border: 3px solid currentColor; border-right-color: transparent;
   display: inline-block; animation: spin 0.8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- grown-ups' history page (#/history) ---------- */
+.history { max-width: 860px; margin: 0 auto; padding: 8px 16px 40px; }
+.history h1 { font-size: 30px; margin: 8px 0 14px; }
+.hist-big { font-size: 22px; font-weight: 600; }
+.hist-note { font-size: 17px; color: var(--ink-soft); }
+.hist-lock { display: grid; gap: 12px; max-width: 460px; }
+.hist-lock .code-input { min-height: 56px; font-size: 20px; }
+.hist-lock .btn { min-height: 56px; }
+.hist-msg { color: var(--coral-deep); min-height: 1.2em; margin: 0; }
+.hist-list { display: grid; gap: 12px; }
+.hist-room { display: grid; gap: 6px; text-align: left; cursor: pointer; padding: 16px 18px; font-size: 19px; min-height: 48px; }
+.hist-room:focus-visible { outline: 3px solid var(--coral); }
+.hist-top { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.hist-game { font-weight: 700; font-size: 22px; }
+.hist-when { color: var(--ink-soft); }
+.hist-flags { display: flex; gap: 8px; flex-wrap: wrap; }
+.hist-flag { background: #f3ecfb; border-radius: 999px; padding: 4px 12px; font-size: 16px; }
+.hist-flag.warn { background: #ffe3dc; color: #9b3b2b; }
+.hist-detail { display: grid; gap: 4px; border-top: 1px solid #eee4f4; padding-top: 8px; font-size: 17px; }
+.hist-detail ul { margin: 0 0 6px; padding-left: 20px; }
+.hist-sub { font-weight: 700; margin-top: 4px; }
+.hist-t { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+
+/* ---------- one-tap play row on the home screen ---------- */
+.quick { max-width: 980px; margin: 0 auto 26px; padding: 16px 18px; display: grid; gap: 12px; }
+.q-game { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; font-size: 20px; }
+.q-game .btn { min-height: 48px; }
+.q-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.quick-btn { min-height: 76px; display: grid; gap: 2px; align-content: center; justify-items: center; padding: 10px 12px; }
+.q-name { font-size: 21px; }
+.q-status { font-size: 14px; opacity: 0.92; font-weight: 500; }
+.q-status[data-status="busy"]::before { content: "⏳ "; }
+.q-status[data-status="asleep"]::before { content: "💤 "; }
+.q-status[data-status="ready"]::before { content: "✅ "; }
+@media (max-width: 640px) { .q-row { grid-template-columns: 1fr; } .quick-btn { min-height: 60px; } }
+@media (max-height: 500px) and (orientation: landscape) { .quick-btn { min-height: 56px; } .quick { margin-bottom: 16px; padding: 10px 12px; } }

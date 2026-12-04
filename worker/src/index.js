@@ -194,6 +194,22 @@ export default {
       return json(await h.list({ limit: url.searchParams.get("limit") }));
     }
 
+    // Admin: the nightly robot-log copy from the linode (POST {events:[{robot, at, kind, text, room?}]}).
+    // The only write into history from outside; same Bearer ADMIN_KEY. The history read route stays GET-only.
+    if (path === "/api/admin/ingest") {
+      if (!env.ADMIN_KEY) return json({ error: "Not found" }, 404);
+      if (request.method !== "POST") return json({ error: "POST only" }, 405);
+      const lim = await api.limit("admin_read");
+      if (lim) return reply(lim);
+      const auth = await adminStatus(env, request);
+      if (auth === "disabled") return json({ error: "Not found" }, 404);
+      if (auth !== "ok") { logEvent("admin_denied", { ip: await ipTag(clientIp(request, env)) }); return json({ error: "Forbidden" }, 403); }
+      const text = await request.text();
+      if (text.length > 600000) return json({ error: "Too big: send at most 2000 events at a time." }, 413);
+      let b; try { b = JSON.parse(text); } catch { return json({ error: "Send JSON." }, 400); }
+      return json(await api.history().ingest(b.events));
+    }
+
     // Anonymous page beacon from shell.js: {room?, kind: error|reconnect|gaveup|viewport, msg?, w?, h?}.
     // Sent with navigator.sendBeacon (text/plain, so no CORS preflight). Rate limited per IP; always 204.
     if (path === "/api/beacon" && request.method === "POST") {
