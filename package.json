@@ -11,7 +11,8 @@
     "test:local": "BASE=http://127.0.0.1:8799 npm run test:e2e",
     "test:rules": "node scripts/build-wordlist.mjs && node tests/rules.mjs",
     "build:words": "node scripts/build-wordlist.mjs",
-    "test:layout": "node tests/e2e-layout.mjs"
+    "test:layout": "node tests/e2e-layout.mjs",
+    "test:build": "node tests/build-site.mjs"
   },
   "keywords": [],
   "author": "",

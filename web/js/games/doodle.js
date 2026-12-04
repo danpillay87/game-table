@@ -15,7 +15,7 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
   $(".stage-extra").innerHTML = `<div class="dtools"></div>`;
   $(".side-main").innerHTML = `<div class="dscore card"><div class="dround"></div><div class="scores"></div>
     <div class="plays-title">Guesses</div><ol class="dguess-list" aria-live="polite"></ol>
-    <div class="plays-title">Rounds</div><ol class="dhist"></ol><button class="link-btn give-up">Finish game</button></div>`;
+    <div class="plays-title rounds-title">Rounds</div><ol class="dhist"></ol><button class="link-btn give-up">Finish game</button></div>`;
   const canvas = pad.querySelector("canvas");
   const g = canvas.getContext("2d");
 
@@ -147,6 +147,8 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
             <div class="wordform"><input class="wordin" maxlength="24" placeholder="Type a secret word" aria-label="Secret word" autocomplete="off" spellcheck="false">
             <button class="btn soft small" data-a="setword">Set</button><button class="btn soft small" data-a="randword">🎲 Pick one for me</button></div>
             <p class="muted">Or just draw anything and say "Yes, that's it!" when they get it.</p></details>`;
+        // On a short screen the tools column scrolls: opening the form brings Set / Pick one for me into view.
+        wr.querySelector("details").addEventListener("toggle", (e) => { if (e.target.open) e.target.scrollIntoView({ block: "nearest" }); });
       }
     } else {
       const mode = "guess:" + b.round;

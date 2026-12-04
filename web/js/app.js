@@ -3,6 +3,7 @@ import { createRoom, joinRoom, savedToken, saveToken } from "./net.js";
 import { setSound, soundOn, sfx } from "./sound.js";
 import { API } from "./config.js";
 import { shell, sheet, goLobby, takeFlash, backPressed } from "./shell.js";
+import "./update.js";
 
 const app = document.getElementById("app");
 const topMid = document.getElementById("top-mid");

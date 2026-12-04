@@ -82,3 +82,23 @@
 @media (orientation: landscape) {
   .game-avm .board-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 }
+
+/* every control is at least 48 px tall */
+.starters .chip { min-height: 48px; padding: 6px 16px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .starters .chip { font-size: 15px; padding: 4px 12px; }
+  .starters { gap: 4px; }
+}
+
+/* short landscape: the score card fits the side column and Finish game stays on screen (the Rounds list shrinks) */
+@media (orientation: landscape) and (max-height: 520px) {
+  .room.game-avm .side { overflow: hidden; }
+  .room.game-avm .side-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .room.game-avm .dscore { flex: 1 1 auto; min-height: 0; padding: 8px 10px; gap: 4px; }
+  .room.game-avm .dscore .dhist { flex: 1 1 24px; min-height: 24px; overflow-y: auto; font-size: 14px; }
+  .room.game-avm .dscore .plays-title { font-size: 14px; }
+  .room.game-avm .dscore .scores { gap: 6px; }
+  .room.game-avm .dscore .sc { padding: 2px 6px; }
+  .room.game-avm .dscore .sc b { font-size: 20px; }
+  .room.game-avm .dscore .dround { font-size: 15px; }
+}

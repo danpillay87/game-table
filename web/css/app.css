@@ -178,7 +178,9 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
   outline: none; user-select: text;
 }
 .code-input:focus { border-color: var(--lilac); }
-.link-btn { background: none; border: 0; color: var(--ink-soft); font-size: 17px; cursor: pointer; margin-top: 16px; text-decoration: underline; text-underline-offset: 3px; }
+.link-btn { background: none; border: 0; color: var(--ink-soft); font: inherit; font-size: 17px; cursor: pointer; margin-top: 8px; text-decoration: underline; text-underline-offset: 3px;
+  display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 14px; border-radius: 14px; }
+.link-btn:focus-visible { outline: 3px solid var(--lilac); outline-offset: 2px; }
 
 /* ---------- room layout ---------- */
 .room {
@@ -393,7 +395,7 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 .tray { padding: 16px 18px; gap: 10px; }
 .tray p { font-size: 16px; }
 .ship-list { gap: 6px; }
-.ship-pick { min-height: 46px; padding: 4px 12px; }
+.ship-pick { min-height: 48px; padding: 4px 12px; }
 .join-row .btn { width: auto; min-width: 200px; }
 .ship { padding: 1px; }
 .ship.lifted svg { filter: drop-shadow(0 0 5px #fff) drop-shadow(0 10px 6px rgba(30, 80, 100, 0.3)); }
@@ -403,7 +405,7 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 .overlay.peek { background: transparent; pointer-events: none; align-items: end; padding-bottom: 14px; }
 .overlay.peek .card { display: none; }
 .overlay.peek .peek-btn { display: inline-flex; pointer-events: auto; }
-.overlay.peek .peek-btn.btn { width: auto; min-height: 46px; box-shadow: var(--shadow-soft); }
+.overlay.peek .peek-btn.btn { width: auto; min-height: 48px; box-shadow: var(--shadow-soft); }
 
 /* ---------- chess ---------- */
 .cboard {
@@ -725,4 +727,57 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
   .ship-pick .mini { flex-shrink: 1; min-width: 0; }
   .ship-pick .mini svg { width: 100%; }
   .tray .row .btn { font-size: 15px; padding: 0 6px; }
+}
+
+/* ---------- "New version ready" bar (web/js/update.js) ---------- */
+.update-bar {
+  position: fixed; z-index: 60; left: 50%; transform: translateX(-50%); bottom: max(8px, env(safe-area-inset-bottom));
+  width: min(560px, calc(100vw - 16px)); display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 6px 6px 20px; border-radius: 26px; background: var(--ink); color: #fff; font-size: 19px; font-weight: 500;
+  box-shadow: 0 14px 34px -10px rgba(40, 28, 70, 0.6);
+}
+.update-bar .btn.small { min-height: 52px; flex: none; }
+@media (max-width: 420px) { .update-bar { font-size: 17px; padding-left: 14px; } .update-bar .btn.small { padding: 0 14px; } }
+
+/* ---------- every control is at least 48 px tall (touch target) ---------- */
+input, select, textarea { min-height: 48px; }
+.lp { min-height: 48px; }
+.mini-yes { min-height: 48px; min-width: 48px; }
+summary { min-height: 48px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.inv { display: inline; }
+
+/* ---------- a side panel that scrolls says so: a "More" pill sticks to its bottom edge ---------- */
+.stage-extra.has-more { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent); }
+.side.has-more::after {
+  content: "More \25BE"; position: sticky; bottom: 2px; align-self: center; flex: none; z-index: 5; pointer-events: none;
+  margin-top: -30px; padding: 3px 14px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 500;
+  box-shadow: 0 6px 14px -6px rgba(40, 28, 70, 0.6); opacity: 0.88;
+}
+
+/* ---------- short landscape (phone on its side, small Chromebook): compact friend card ---------- */
+@media (orientation: landscape) and (max-height: 520px) {
+  .room .friend { padding: 4px 10px; gap: 8px; }
+  .room .friend .avatar { width: 36px; height: 36px; }
+  .room .friend .human-face { font-size: 22px; }
+  .room .friend .name { font-size: 17px; }
+  .room .friend .status { font-size: 12px; margin-top: 0; gap: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .room .friend .status .dot { display: none; }
+  .room .friend .status .st { overflow: hidden; text-overflow: ellipsis; }
+  .room .bubble { font-size: 14px; padding: 6px 10px; }
+  .room .bubble.quiet { font-size: 14px; }
+  .invite-btns { flex-wrap: nowrap; gap: 6px; }
+  .invite-btn { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 14px; white-space: nowrap; }
+  .inv { display: none; }
+  .invite-title { font-size: 15px; }
+  .ship-list { grid-template-columns: repeat(3, 1fr); }
+  .link-btn { margin-top: 0; font-size: 15px; }
+  .chess-info .link-btn, .score-card .link-btn, .dscore .link-btn { margin-top: 0; }
+}
+
+/* Long room codes (WHALE-WOMBAT-43) must never push the sound button off a narrow screen. */
+@media (max-width: 420px) {
+  .top { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .top-mid { min-width: 0; }
+  .code-chip { padding: 8px 10px; }
+  .code-chip b { font-size: clamp(11px, 3.9vw, 16px); letter-spacing: 0; }
 }

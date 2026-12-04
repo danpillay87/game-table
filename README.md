@@ -247,6 +247,8 @@ npx wrangler deploy     # prints your https://game-table.<you>.workers.dev URL
 
 The deploy runs `scripts/build-wordlist.mjs` first, which packs the word list into `worker/src/words.generated.js`. Then set `API` in `web/js/config.js` and `SITE_URL` in `wrangler.toml`. The site is plain static files (`node scripts/build-site.mjs` writes `dist/site`); the included GitHub Action publishes it to GitHub Pages. You can also add `?api=https://your-worker` to the site URL to point it at a different backend.
 
+**Cache busting (why a tablet always gets the newest page).** GitHub Pages lets browsers keep every file for 10 minutes and our file names never change, so an old script could be mixed with a new page. `scripts/build-site.mjs` therefore gives each build a **build id** (a hash of all the site's content) and stamps `?v=<id>` onto every URL: the css, script, preload, font and icon links in `index.html`, every relative `import` and dynamic `import()` inside the JS modules (so the whole module graph is versioned together), and the css `url()`s. It also writes `version.json` and puts the id in `<meta name="gt-build">`. While the page is open, `web/js/update.js` fetches `version.json` (unique URL, `cache: "no-store"`) on start, every 5 minutes, when the tab wakes and when the device comes back online. If the id has changed, a bar says **New version ready** with a big **Tap to refresh** button, which reloads onto `?b=<new id>` so neither the page nor its scripts can come from the old cache. No service worker. The unbuilt dev site (`npm run dev:site`) has build id `dev` and skips the check unless the URL has `?build_check=1`. `tests/build-site.mjs` (`npm run test:build`) checks all of this. Only a tablet still holding a page from before this existed needs one manual refresh.
+
 ### Tests
 
 ```bash
@@ -254,6 +256,8 @@ npm run test:rules     # fast rules tests, no network
 npm run test:e2e       # both end-to-end games against the live deployment
 npm run test:local     # the same against the local worker
 npm run test:layout    # every game at five screen sizes in local Chrome (needs both local dev servers)
+npm run test:build     # the site build: every URL stamped with the build id, and a "new deploy" reload (needs the local worker)
+node tests/e2e-avm-humans.mjs   # Animal, Vegetable or Mineral between two human players, through Play again (local only)
 ```
 
 `tests/e2e-doodle.mjs` plays freeform Guess My Doodle: free-text guesses both ways, the drawer's "yes", passing the pen, a secret word with a typo match, rude guesses refused, and that the secret word never reaches the guesser. It also checks `get_drawing` returns a real PNG.
@@ -270,7 +274,7 @@ npm run test:layout    # every game at five screen sizes in local Chrome (needs 
 
 `tests/e2e-reconnect.mjs` runs the site's own live-connection code (`web/js/net.js`). A page reconnecting to a room that has gone (expired while the laptop slept) must be told the room has closed, not retry for ever on "Reconnecting…"; and a child playing Pebble who drops the connection must get the same seat and board back and keep playing. It also checks the backoff (1 s, 2 s, 4 s, 8 s, then every 10 s), that the page gives up after 2 minutes and stops trying until **Try again**, and that a tab becoming visible, the window getting focus or the device coming back online reconnects at once.
 
-`tests/e2e-layout.mjs` opens **every game** in a real browser (local Chrome via `playwright-core`) at five screen sizes: 800×1280 tablet portrait, 1280×800 tablet landscape, 1024×600 Chromebook, 360×740 phone portrait and 740×360 phone landscape. It fails if a game screen has no Back button (top-left, at least 48×48), scrolls sideways, needs scrolling in landscape to see the board and the turn banner, or has a main button under 48 px. It also checks the "Leave this game?" question, the browser's own back/forward, the "Couldn't reconnect" card (Try again / Back to lobby), reconnecting when the tab wakes, the closed-room message and the server-unreachable card, and saves screenshots to `docs/screenshots/layout/`. It needs both local dev servers (`npm run dev:worker`, `npm run dev:site`): `npm run test:layout`.
+`tests/e2e-layout.mjs` opens **every game** in a real browser (local Chrome via `playwright-core`) at five screen sizes: 800×1280 tablet portrait, 1280×800 tablet landscape, 1024×600 Chromebook, 360×740 phone portrait and 740×360 phone landscape. It fails if a game screen has no Back button (top-left, at least 48×48), scrolls sideways, needs scrolling in landscape to see the board and the turn banner, has **any** control (button, link-style button, input, summary) under 48 px, has a control cut off in landscape with nothing to scroll it into view, or hides a game's main actions (Play, Swap, Pass, Give up, Finish game, the secret-word Set and Pick one for me) below the fold. It plays each game to the end (the seat resigns) and checks the **finish card** (Play again, Home, Look at the board, then Show result) at all five sizes and that Play again starts a new game, and checks the **New version ready** bar. It also checks the "Leave this game?" question, the browser's own back/forward, the "Couldn't reconnect" card (Try again / Back to lobby), reconnecting when the tab wakes, the closed-room message and the server-unreachable card, and saves screenshots to `docs/screenshots/layout/`. It needs both local dev servers (`npm run dev:worker`, `npm run dev:site`): `npm run test:layout`.
 
 ```bash
 npm run test:e2e                              # against the live deployment
@@ -301,7 +305,8 @@ The UI gets the frame for free: call `createTable(...)` (`web/js/table.js`), put
 
 - [ ] **Back button.** Comes from the shared header (`web/js/shell.js`). Don't hide or cover it; mid-game it asks "Leave this game?". Any dialog of your own uses `sheet()` from `shell.js`, which has its own Back.
 - [ ] **Both orientations.** Landscape: board beside the side column, no page scrolling. Size the board from `min(width, var(--board-h))` with `clamp()`, never a fixed height. Portrait: stacked. Add a short-landscape (`max-height: 520px`) rule if your board needs it.
-- [ ] **48 px touch targets** for every button (board squares may be smaller on phones).
+- [ ] **48 px touch targets** for every control: buttons, link-style buttons (`.link-btn` is already 48), inputs, summaries (board squares and rack tiles may be smaller on phones). `tests/e2e-layout.mjs` fails on anything shorter.
+- [ ] **Main actions visible in landscape.** Add them to `PRIMARY` in `tests/e2e-layout.mjs`; a side panel may scroll for extras (it shows a "More" cue), never for these.
 - [ ] **Shared reconnect.** Use `table.connect()`: it shows "Reconnecting…", gives up after 2 minutes with Try again / Back to lobby, reconnects when the tab wakes, and goes to the lobby when the room has closed.
 - [ ] **Add the game to `tests/e2e-layout.mjs`** (`GAMES` and `BOARD`) and run `npm run test:layout`; look at the screenshots.
 

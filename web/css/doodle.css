@@ -21,7 +21,7 @@
 .dtools { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(100%, 640px); }
 .dtools:empty { display: none; }
 .crayons { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.crayon { width: 46px; height: 46px; border-radius: 50%; border: 4px solid #fff; background: var(--c); box-shadow: var(--shadow-soft); cursor: pointer; transition: transform 0.2s var(--ease-spring); }
+.crayon { width: 48px; height: 48px; border-radius: 50%; border: 4px solid #fff; background: var(--c); box-shadow: var(--shadow-soft); cursor: pointer; transition: transform 0.2s var(--ease-spring); }
 .crayon.on { transform: translateY(-4px) scale(1.08); box-shadow: 0 0 0 3px var(--ink), var(--shadow-soft); }
 .crayon.thick { background: #fff; display: grid; place-items: center; }
 .crayon.thick span { width: 22px; height: 8px; border-radius: 4px; background: var(--ink); }
@@ -59,7 +59,6 @@
   .choose-row { grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .pick.big { min-height: 96px; font-size: 17px; }
   .pick.big .em { font-size: 40px; }
-  .crayon { width: 40px; height: 40px; }
   .gchip { font-size: 15px; }
 }
 
@@ -102,9 +101,34 @@
 @media (orientation: landscape) and (max-height: 520px) {
   .dpad { padding: 6px; border-radius: 16px; --cv: clamp(160px, min(100cqi - 220px, var(--board-h) + 4px), 600px); }
   .dcanvas { border-radius: 12px; }
-  .crayon { width: 36px; height: 36px; border-width: 3px; }
   .game-doodle .stage { column-gap: 10px; }
   .guessform { flex-wrap: wrap; }
   .guessin { font-size: 18px; padding: 8px 12px; }
   .yes-btn { min-height: 52px; font-size: 18px; }
+}
+
+/* ---------- 48 px controls and no hidden buttons (landscape) ---------- */
+.crayons { gap: 6px; }
+.wordform .btn.small { flex: 1 1 120px; }
+.yesrow { order: -1; width: 100%; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .dtools { gap: 6px; }
+  .dbtns { flex-wrap: nowrap; width: 100%; gap: 6px; }
+  .dbtns .btn.small { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 15px; }
+  .wordopt summary { padding: 0; font-size: 15px; }
+  .wordopt .muted { display: none; }
+  .wordform { margin: 2px 0; gap: 6px; }
+  .wordin { flex: 1 1 100%; padding: 6px 12px; font-size: 18px; }
+  .yes-btn { min-height: 56px; }
+  /* the side card fits the screen: the guess list shrinks, Finish game stays put */
+  .room.game-doodle .side { overflow: hidden; }
+  .room.game-doodle .side-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .room.game-doodle .dscore { flex: 1 1 auto; min-height: 0; padding: 8px 10px; gap: 4px; }
+  .room.game-doodle .dscore .dguess-list { flex: 1 1 30px; min-height: 30px; max-height: none; overflow-y: auto; font-size: 14px; }
+  .room.game-doodle .dscore .rounds-title, .room.game-doodle .dscore .dhist { display: none; }
+  .room.game-doodle .dscore .plays-title { font-size: 14px; }
+  .room.game-doodle .dscore .scores { gap: 6px; }
+  .room.game-doodle .dscore .sc { padding: 2px 6px; }
+  .room.game-doodle .dscore .sc b { font-size: 20px; }
+  .room.game-doodle .dscore .dround { font-size: 15px; }
 }

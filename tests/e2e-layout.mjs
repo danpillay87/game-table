@@ -9,10 +9,18 @@
 //   - has no Back button, or it isn't top-left, at least 48x48 and inside the screen;
 //   - scrolls sideways;
 //   - in landscape, needs scrolling to see the board, the turn banner and the Back button;
-//   - has a main button (.btn, .back-btn, .icon-btn) shorter than 48 px.
+//   - has ANY interactive control (button, link, input, select, text-style link buttons...) shorter
+//     than 48 px (board squares and rack tiles are pieces, not controls, and are exempt);
+//   - in landscape, has a control cut off with nothing to scroll it into view, or one of the game's
+//     main actions (PRIMARY below: Play, Swap, Pass, Give up, Finish game...) isn't fully on screen
+//     without scrolling (a side panel may scroll for the extras, but never for these);
+//   - for the finish card ("Play again", "Home", "Look at the board", then "Show result"):
+//     is missing a button, has one under 48 px or off screen, or Play again doesn't restart;
+//   - for the "New version ready" bar: doesn't appear when version.json changes, is too small,
+//     or its button doesn't reload onto the new build id.
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { log, assert } from "./lib.mjs";
+import { log, assert, end } from "./lib.mjs";
 
 const SITE = (process.env.SITE || "http://127.0.0.1:5178/").replace(/\/?$/, "/");
 const LIVE = !/127\.0\.0\.1|localhost/.test(SITE);
@@ -32,36 +40,57 @@ export const VIEWPORTS = [
 // The main thing to see in each game (it must fit on screen in landscape).
 const BOARD = { battleships: ".board-wrap > .board", chess: ".cboard", "word-tiles": ".wboard", doodle: ".dpad", avm: ".avmcard" };
 
+// Controls that must be on screen at rest in landscape (no scrolling needed to reach them).
+const PRIMARY = {
+  battleships: { placing: ['[data-a="ready"]', '[data-a="turn"]', '[data-a="shuffle"]'], playing: [] },
+  chess: { playing: [".give-up"] },
+  "word-tiles": { playing: ['[data-a="play"]', '[data-a="recall"]', '[data-a="shuffle"]', '[data-a="ideas"]', '[data-a="swap"]', '[data-a="pass"]', ".give-up"] },
+  doodle: { playing: [".give-up", '[data-a="undo"]', '[data-a="clear"]', '[data-a="done"]'] },
+  avm: { waiting: [".invite-btn"], playing: [".give-up"] },
+};
+
 const problems = [];
 const fail = (msg) => { problems.push(msg); console.log("  FAIL", msg); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function measure(page, boardSel) {
-  return page.evaluate((boardSel) => {
-    const vis = (e) => { if (!e) return false; const cs = getComputedStyle(e); const b = e.getBoundingClientRect(); return cs.display !== "none" && cs.visibility !== "hidden" && b.width > 0 && b.height > 0; };
+async function measure(page, boardSel, must = [], primary = []) {
+  return page.evaluate(([boardSel, must, primary]) => {
+    const vis = (e) => { if (!e) return false; if (e.closest("details:not([open])") && e.tagName !== "SUMMARY" && !e.closest("summary")) return false; const cs = getComputedStyle(e); const b = e.getBoundingClientRect(); return cs.display !== "none" && cs.visibility !== "hidden" && b.width > 0 && b.height > 0; };
     const box = (e) => { if (!vis(e)) return null; const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; };
-    const small = [...document.querySelectorAll(".btn, .back-btn, .icon-btn")]
-      .filter((e) => vis(e) && !e.closest(".overlay.peek .card") && e.getBoundingClientRect().height < 47.5)
-      .map((e) => `${e.className.trim().split(/\s+/).join(".")} "${e.textContent.trim().slice(0, 20)}" ${Math.round(e.getBoundingClientRect().height)}px`);
+    const PIECE = ".cell, .sq, .wsq, .rtile, .rslot"; // board squares and rack tiles: pieces, not controls
+    const controls = [...document.querySelectorAll('button, a[href], summary, input:not([type="hidden"]), select, textarea, [role="button"]')]
+      .filter((e) => vis(e) && !e.matches(PIECE) && !e.closest(".overlay.peek .card, .sky, .confetti"));
+    const nameOf = (e) => `${e.className.toString().trim().split(/\s+/).join(".") || e.tagName.toLowerCase()} "${(e.textContent || e.getAttribute("aria-label") || e.placeholder || "").trim().slice(0, 24)}"`;
+    const small = controls.filter((e) => e.getBoundingClientRect().height < 47.5)
+      .map((e) => `${nameOf(e)} ${Math.round(e.getBoundingClientRect().height)}px`);
+    const scroller = (e) => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight + 1) return true; } return false; };
+    const off = controls.filter((e) => { const b = e.getBoundingClientRect(); return b.top < -1 || b.bottom > innerHeight + 1 || b.left < -1 || b.right > innerWidth + 1; })
+      .filter((e) => !scroller(e))
+      .map((e) => { const b = e.getBoundingClientRect(); return `${nameOf(e)} at y ${Math.round(b.top)}-${Math.round(b.bottom)} (screen ${innerHeight})`; });
+    const inview = (sel) => { const els = [...document.querySelectorAll(sel)].filter(vis); if (!els.length) return "missing"; const bad = els.filter((e) => { const b = e.getBoundingClientRect(); return b.top < -1 || b.bottom > innerHeight + 1 || b.left < -1 || b.right > innerWidth + 1; }); return bad.length ? `off screen (${bad.map((e) => Math.round(e.getBoundingClientRect().top) + "-" + Math.round(e.getBoundingClientRect().bottom)).join(",")} of ${innerHeight})` : "ok"; };
+    const have = (sel) => { const e = document.querySelector(sel); return !!e && vis(e); };
     return {
       vw: innerWidth, vh: innerHeight,
       sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight,
       back: box(document.getElementById("back-btn")),
       banner: box(document.querySelector(".room .banner")),
       board: box(document.querySelector(boardSel)),
-      small,
+      small, off,
+      have: Object.fromEntries(must.map((q) => [q, have(q)])),
+      prim: Object.fromEntries(primary.map((q) => [q, inview(q)])),
     };
-  }, boardSel);
+  }, [boardSel, must, primary]);
 }
 
-async function checkAll(page, game, state, { board = BOARD[game], landscapeBoard = true } = {}) {
+async function checkAll(page, game, state, { board = BOARD[game], landscapeBoard = true, must = [], primary = [], reach = true, prep = null } = {}) {
   for (const vp of VIEWPORTS) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.evaluate(() => window.scrollTo(0, 0));
     await sleep(450);
+    if (prep) { await prep(page); await sleep(250); }
     const file = `${SHOTS}/${game}-${state}-${vp.label}.png`;
     await page.screenshot({ path: file });
-    const m = await measure(page, board);
+    const m = await measure(page, board, must, primary);
     const where = `${game}/${state} @ ${vp.label}`;
     const before = problems.length;
     const landscape = vp.width > vp.height;
@@ -79,7 +108,10 @@ async function checkAll(page, game, state, { board = BOARD[game], landscapeBoard
         if (b && (b.y < -1 || b.b > m.vh + 1 || b.x < -1 || b.r > m.vw + 1)) fail(`${where}: ${name} is off screen (${Math.round(b.x)},${Math.round(b.y)} to ${Math.round(b.r)},${Math.round(b.b)})`);
       }
     } else if (m.board && (m.board.x < -1 || m.board.r > m.vw + 1)) fail(`${where}: board wider than the screen`);
-    if (m.small.length) fail(`${where}: buttons under 48px: ${m.small.join("; ")}`);
+    if (m.small.length) fail(`${where}: controls under 48px: ${m.small.join("; ")}`);
+    if (landscape && reach && m.off.length) fail(`${where}: controls cut off with no way to scroll to them: ${m.off.join("; ")}`);
+    if (landscape) for (const [q, v] of Object.entries(m.prim)) if (v !== "ok") fail(`${where}: main control ${q} must be on screen without scrolling: ${v}`);
+    for (const [q, ok] of Object.entries(m.have)) if (!ok) fail(`${where}: missing ${q}`);
     log(`  ${where}: ${problems.length > before ? "PROBLEM" : "ok"} ${file}`);
   }
 }
@@ -96,13 +128,86 @@ async function openGame(page, game) {
   return decodeURIComponent(page.url().split("#/room/")[1]);
 }
 
-async function mcpJoin(code) {
+async function mcpTool(name, args) {
   const r = await fetch(`${API}/mcp`, {
     method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "join_room", arguments: { code, name: "Tester" } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   }).then((x) => x.json());
-  const j = r.result?.structuredContent ?? JSON.parse(r.result.content[0].text);
+  return r.result?.structuredContent ?? JSON.parse(r.result.content[0].text);
+}
+async function mcpJoin(code) {
+  const j = await mcpTool("join_room", { code, name: "Tester" });
   assert(j.token, "agent joined: " + JSON.stringify(j));
+}
+
+// The game ends (our seat resigns through the same seat token the page uses); then the finish card
+// must have big, reachable buttons at every screen size, "Look at the board" must peek and "Show
+// result" must come back, and "Play again" must start a fresh game.
+async function finishFlow(page, game, code) {
+  const token = await page.evaluate((c) => JSON.parse(localStorage.getItem("gt.seats.v1"))[c].token, code);
+  const r = await mcpTool("resign", { code, token });
+  assert(r.ok, `${game}: resign to end the game: ${JSON.stringify(r)}`);
+  await page.waitForSelector(".overlay.finish-o .finish", { timeout: 10000 });
+  await sleep(900);
+  const card = ['.finish-o [data-a="again"]', '.finish-o [data-a="home"]', '.finish-o [data-a="look"]'];
+  await checkAll(page, game, "finished", { must: card });
+  await page.click('.finish-o [data-a="look"]');
+  await page.waitForSelector(".finish-o.peek");
+  await checkAll(page, game, "finished-peek", { must: ['.finish-o [data-a="show"]'] });
+  await page.click('.finish-o [data-a="show"]');
+  await page.waitForSelector(".finish-o:not(.peek)");
+  assert(await page.locator('.finish-o [data-a="again"]').isVisible(), `${game}: Show result brings the finish card back`);
+  await page.setViewportSize({ width: 740, height: 360 });
+  await sleep(300);
+  await page.click('.finish-o [data-a="again"]');
+  await page.waitForFunction(() => !document.querySelector(".overlay.finish-o"), null, { timeout: 10000 });
+  assert(await page.locator("#back-btn").isVisible(), `${game}: Back still there after Play again`);
+  log(`  ${game}: finish card ok at five sizes (Play again / Home / Look at the board / Show result); Play again started a new game`);
+}
+
+// The "New version ready" bar: appears when version.json carries a different build id, is big and
+// on screen at every size, stays away when the ids match, and its button reloads onto the new id.
+async function updateBarFlow(browser, conn) {
+  const mk = async (id) => {
+    const ctx = await browser.newContext({ viewport: { width: 1024, height: 600 } });
+    if (conn) await ctx.addInitScript(([c, t]) => { localStorage.setItem("gt.seats.v1", JSON.stringify({ [c]: { token: t, at: Date.now() } })); }, [conn.code, conn.token]);
+    const page = await ctx.newPage();
+    let build = id;
+    await page.route(/version\.json/, (route) => route.fulfill({ contentType: "application/json", headers: { "Cache-Control": "no-store" }, body: JSON.stringify({ build: build === "same" ? mine : build }) }));
+    return { ctx, page };
+  };
+  let mine = null;
+  const q = `?${LIVE ? "" : `api=${encodeURIComponent(API)}&`}build_check=1`;
+  for (const where of ["lobby", ...(conn ? ["room"] : [])]) {
+    const { ctx, page } = await mk("same");
+    await page.goto(SITE + q + (where === "room" ? `#/room/${conn.code}` : ""));
+    await page.waitForSelector(where === "room" ? ".room" : ".lobby");
+    mine = await page.evaluate(() => document.querySelector('meta[name="gt-build"]')?.content || "dev");
+    await sleep(3500);
+    assert(!(await page.locator("#update-bar").count()), `update bar must NOT show when the build ids match (${where})`);
+    await ctx.close();
+    const n = await mk("zz-new-build");
+    await n.page.goto(SITE + q + (where === "room" ? `#/room/${conn.code}` : ""));
+    await n.page.waitForSelector("#update-bar", { timeout: 8000 });
+    for (const vp of VIEWPORTS) {
+      await n.page.setViewportSize({ width: vp.width, height: vp.height });
+      await sleep(300);
+      await n.page.screenshot({ path: `${SHOTS}/update-bar-${where}-${vp.label}.png` });
+      const m = await n.page.evaluate(() => {
+        const b = document.querySelector("#update-bar").getBoundingClientRect();
+        const k = document.querySelector("#update-bar button").getBoundingClientRect();
+        return { b: { x: b.x, y: b.y, r: b.right, bt: b.bottom }, k: { w: k.width, h: k.height, x: k.x, r: k.right }, vw: innerWidth, vh: innerHeight, text: document.querySelector("#update-bar").textContent };
+      });
+      const w = `update bar (${where}) @ ${vp.label}`;
+      if (m.k.h < 48 || m.k.w < 48) fail(`${w}: refresh button is ${Math.round(m.k.w)}x${Math.round(m.k.h)}, needs 48px`);
+      if (m.b.x < -1 || m.b.r > m.vw + 1 || m.b.y < -1 || m.b.bt > m.vh + 1) fail(`${w}: bar is off screen`);
+      if (!/New version ready/.test(m.text) || !/Tap to refresh/.test(m.text)) fail(`${w}: wrong wording: ${m.text}`);
+    }
+    await Promise.all([n.page.waitForURL(/[?&]b=zz-new-build/, { timeout: 8000 }), n.page.click("#update-bar button")]);
+    assert(/#\/room\//.test(n.page.url()) === (where === "room"), "refresh keeps the screen (hash) you were on");
+    log(`  update bar (${where}): hidden when ids match; shown with 'New version ready' + big button when they differ; tap reloads onto ?b=<new id>`);
+    await n.ctx.close();
+  }
 }
 
 async function leaveFlow(page, game) {
@@ -210,34 +315,48 @@ async function main() {
       const code = await openGame(page, game);
       if (game === "avm") {
         await page.waitForSelector(".overlay");
-        await checkAll(page, game, "waiting", { board: ".board-wrap" });
+        await checkAll(page, game, "waiting", { board: ".board-wrap", primary: PRIMARY.avm.waiting });
         assert(await page.locator(".invite:not(.hidden)").isVisible(), "invite card shows while a seat is empty");
         await mcpJoin(code);
         await page.waitForSelector(".avm-controls .btn, .avm-controls .bigbtn, .avm-controls input", { timeout: 10000 });
       }
       if (game === "battleships") {
         await page.waitForSelector(".tray");
-        await checkAll(page, game, "placing", { board: ".board-wrap > .board" });
+        await checkAll(page, game, "placing", { board: ".board-wrap > .board", primary: PRIMARY.battleships.placing });
         await page.click('[data-a="ready"]');
         await page.waitForSelector(".board.armed", { timeout: 20000 });
       }
       await sleep(500);
       if (game !== "avm") assert(!(await page.locator(".invite:not(.hidden)").count()), `${game}: no "Invite a robot" card when both seats are taken (Pebble)`);
-      await checkAll(page, game, "playing");
+      await checkAll(page, game, "playing", { primary: PRIMARY[game].playing });
+      if (game === "doodle") {
+        // The optional secret word: opening it must leave "Set" and "Pick one for me" on screen.
+        const openWord = async (pg) => {
+          await pg.evaluate(() => document.querySelector("details.wordopt")?.removeAttribute("open"));
+          await pg.click("details.wordopt summary");
+          await sleep(200);
+        };
+        await checkAll(page, game, "secret-word", { primary: ['[data-a="setword"]', '[data-a="randword"]', ".wordin"], prep: openWord });
+        await page.evaluate(() => document.querySelector("details.wordopt")?.removeAttribute("open"));
+      }
       if (!conn) {
         const token = await page.evaluate((c) => JSON.parse(localStorage.getItem("gt.seats.v1"))[c].token, code);
         conn = { code, token };
       }
       await leaveFlow(page, game);
+      await page.evaluate((c) => { location.hash = "#/room/" + c; }, code);
+      await page.waitForSelector('.room[data-conn="online"]');
+      await finishFlow(page, game, code);
       await ctx.close();
     }
+    if (conn) await updateBarFlow(browser, conn);
     if (conn) await connectionFlow(browser, conn.code, conn.token);
     await closedRoomFlow(browser);
   } finally {
-    await browser.close();
+    await Promise.race([browser.close(), sleep(5000)]); // closing can stall on open websockets: don't wait for it
   }
-  if (problems.length) { console.error(`FAIL: ${problems.length} layout problem(s)`); process.exitCode = 1; }
-  else log("PASS");
+  if (problems.length) { console.error(`FAIL: ${problems.length} layout problem(s)`); end(1); }
+  else { log("PASS"); end(0); }
 }
 
-main().catch((e) => { console.error("FAIL", e); process.exitCode = 1; });
+main().catch((e) => { console.error("FAIL", e); end(1); });

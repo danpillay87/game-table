@@ -158,3 +158,39 @@
   .game-words .w-actions { grid-template-columns: repeat(3, 1fr); }
   .game-words .w-actions [data-a="play"] { min-height: 48px; }
 }
+
+/* ---------- fit every control on screen without scrolling (landscape) ---------- */
+@media (orientation: landscape) and (max-height: 700px) {
+  .room.game-words .friend { padding: 8px 14px; }
+  .room.game-words .friend .avatar { width: 48px; height: 48px; }
+  .room.game-words .score-card { padding: 10px 14px; gap: 4px; }
+  .room.game-words .score-card .bag, .room.game-words .legend { display: none; }
+  .room.game-words .plays li:nth-child(n + 3) { display: none; }
+  .room.game-words .score-card .link-btn { margin-top: 0; }
+}
+/* Short landscape (740x360): the side panel gets two columns so Play, Undo, Mix, Ideas, Swap, Pass and
+   Give up all show at once. The board is limited by height here, so a wider panel costs it nothing. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .room.game-words { grid-template-columns: clamp(300px, 60vw, 450px) minmax(0, 1fr); }
+  .room.game-words .side { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.5fr); grid-template-rows: auto auto auto minmax(0, 1fr);
+    gap: 6px 8px; align-content: start; }
+  .room.game-words .side > * { flex-shrink: 1; }
+  .room.game-words .side-main { display: contents; }
+  .room.game-words .invite { grid-column: 1 / -1; grid-row: 1; }
+  .room.game-words .friend { grid-column: 1; grid-row: 2; }
+  .room.game-words .friend .avatar { width: 36px; height: 36px; }
+  .room.game-words .bubble { grid-column: 1; grid-row: 3; }
+  .room.game-words .score-card { grid-column: 1; grid-row: 4; padding: 8px; gap: 4px; align-self: start; }
+  .room.game-words .rack-card { grid-column: 2; grid-row: 2 / span 3; padding: 10px; gap: 6px; align-self: start; }
+  .room.game-words .rack { --rt: clamp(24px, calc((65cqi - 46px) / 7), 40px); gap: 4px; }
+  .room.game-words .preview { font-size: 13px; line-height: 1.25; min-height: 0; max-height: 2.5em; overflow: hidden; }
+  .room.game-words .w-actions { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .room.game-words .w-actions [data-a="play"] { grid-column: 1 / -1; }
+  .room.game-words .w-actions .btn.small { font-size: 15px; padding: 0 2px; }
+  .room.game-words .scores { gap: 6px; }
+  .room.game-words .sc { padding: 4px 6px; }
+  .room.game-words .sc span { font-size: 12px; }
+  .room.game-words .sc b { font-size: 22px; }
+  .room.game-words .score-card .bag, .room.game-words .plays-title, .room.game-words .plays, .room.game-words .legend { display: none; }
+  .room.game-words .score-card .link-btn { font-size: 14px; padding: 0 6px; line-height: 1.15; }
+}

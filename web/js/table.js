@@ -14,7 +14,7 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
       <div class="bubble hidden" aria-live="polite"></div>
       <div class="invite card hidden">
         <div class="invite-title">Invite a robot friend</div>
-        <div class="invite-btns"><button class="btn invite-btn" data-robot="reachy">🤖 Invite Reachy</button><button class="btn invite-btn" data-robot="coglet">🤖 Invite Coglet</button></div>
+        <div class="invite-btns"><button class="btn invite-btn" data-robot="reachy">🤖 <span class="inv">Invite </span>Reachy</button><button class="btn invite-btn" data-robot="coglet">🤖 <span class="inv">Invite </span>Coglet</button></div>
         <div class="invite-msg" aria-live="polite"></div>
       </div>
       <div class="side-main"></div>
@@ -26,6 +26,16 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
     </div></section>`);
   app.replaceChildren(root);
   const $ = (s) => root.querySelector(s);
+  // A panel that scrolls by itself shows a "More" pill while there's more below (class has-more).
+  function watchMore(el) {
+    if (!el) return;
+    const upd = () => el.classList.toggle("has-more", getComputedStyle(el).overflowY !== "visible" && el.scrollHeight - el.clientHeight - el.scrollTop > 8);
+    el.addEventListener("scroll", upd, { passive: true });
+    new ResizeObserver(upd).observe(el);
+    new MutationObserver(upd).observe(el, { childList: true, subtree: true, characterData: true });
+    upd();
+  }
+  watchMore($(".side")); watchMore($(".stage-extra"));
   const shownSpeech = new Set();
   const api = {};
   activeTable = api;
