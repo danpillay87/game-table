@@ -1,6 +1,6 @@
 // HTTP front door: browsers opening the backend are sent to the game; agents and curl get JSON.
 //   BASE=https://game-table.danpillay87.workers.dev node tests/http.mjs
-import { BASE, log, assert, rpc } from "./lib.mjs";
+import { BASE, log, assert, rpc, end } from "./lib.mjs";
 
 const SITE = "https://danpillay87.github.io/game-table/";
 const BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
@@ -24,4 +24,4 @@ async function main() {
   assert(mcpGet.status === 405, "a browser opening /mcp is not redirected");
   log("PASS");
 }
-main().catch((e) => { console.error("FAIL", e); process.exit(1); }).then(() => process.exit(0));
+main().then(() => end(0), (e) => { console.error("FAIL", e); end(1); });

@@ -68,3 +68,13 @@ export class Human {
   }
   send(move) { this.ws.send(JSON.stringify({ type: "move", move })); }
 }
+
+// End a test process cleanly. Calling process.exit() straight after fetch() on Node 24 for Windows
+// can crash while libuv is still closing keep-alive sockets ("Assertion failed ... UV_HANDLE_CLOSING"),
+// which made the npm run test:e2e chain report exit 127 for a test that had passed. Instead: set the
+// exit code, let the process end by itself once its handles close, and only force it (later, once
+// things have settled) if something such as an open websocket is still holding it.
+export function end(code = 0) {
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 1500).unref();
+}
