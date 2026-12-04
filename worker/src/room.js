@@ -8,6 +8,7 @@ import { VALUES as TILE_VALUES } from "../../shared/games/wordtiles.js";
 import { HUMAN_PLAYERS, AGENT_COLORS, cleanText, cleanName, makeToken, SAY_MAX } from "../../shared/util.js";
 import { claimsReservation, GENERIC_NO_SEAT, logEvent } from "./security.js";
 import { INVITE_TTL_MS } from "./lobby.js";
+import { spectatorView, SPECTATE_GAMES } from "./spectate.js";
 
 const IDLE_MS = 2 * 60 * 60 * 1000; // rooms vanish after 2 hours without activity
 const MAX_AGE_MS = 24 * 60 * 60 * 1000; // and always within a day
@@ -225,6 +226,45 @@ export class Room extends DurableObject {
       speech: d.speech.filter((b) => !b.cancelled).slice(-4).map((b) => ({ seat: b.seat, text: b.text })),
       version: d.version || 0,
       expires_at: new Date(Math.min(d.updatedAt + IDLE_MS, d.createdAt + MAX_AGE_MS)).toISOString(),
+    };
+  }
+
+  // Spectator screen (GET /api/watch/...): robot-match rooms ONLY, no token, public information only
+  // (see spectate.js). Long-polls until the version passes `since`. Each screen sends a random viewer
+  // id; at most WATCH_MAX_VIEWERS screens per room are served at once. A room that is not a robot match
+  // answers exactly like a room that does not exist, so this can't be used to find children's rooms.
+  async spectate({ since, timeoutMs = 20000, viewer = "" } = {}) {
+    if (!this.data || !this.data.referee || !SPECTATE_GAMES.has(this.data.game)) return { error: "gone" };
+    const now = Date.now();
+    const viewers = this.viewers || (this.viewers = new Map());
+    for (const [id, at] of viewers) if (now - at > 45000) viewers.delete(id);
+    const id = String(viewer || "").slice(0, 40) || "anon";
+    const max = Number(this.env.WATCH_MAX_VIEWERS) || 30;
+    if (!viewers.has(id) && viewers.size >= max) {
+      // Enough for /watch/live to tell an over-and-done match (show "waiting") from a busy live one.
+      const over = this.game.isOver(this.data.gs), full = this.data.seats.every(Boolean);
+      return { busy: true, error: "Lots of screens are watching this match. Trying again shortly.",
+        status: over ? "finished" : full ? "playing" : "waiting_for_players", updated_at: new Date(this.data.updatedAt).toISOString(),
+        reserved: !!this.activeReservation() };
+    }
+    viewers.set(id, now);
+    const from = Number.isFinite(Number(since)) && since !== null && since !== "" ? Number(since) : -1;
+    const ready = () => !this.data || (this.data.version || 0) > from;
+    if (!ready()) {
+      await new Promise((resolve) => {
+        const w = { check: ready, resolve };
+        this.waiters.add(w);
+        setTimeout(() => { this.waiters.delete(w); resolve(); }, Math.min(Math.max(Number(timeoutMs) || 0, 500), 25000));
+      });
+      if (ready()) await new Promise((r) => setTimeout(r, 150));
+    }
+    if (!this.data) return { error: "gone" };
+    viewers.set(id, Date.now());
+    const hold = this.activeReservation();
+    return {
+      ok: true,
+      viewers: viewers.size,
+      state: spectatorView(this.data, this.game, { idleMs: IDLE_MS, onlineMs: AGENT_ONLINE_MS, reservedRobots: hold ? Object.keys(hold.robots) : [] }),
     };
   }
 

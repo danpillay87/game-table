@@ -21,6 +21,18 @@ async function latest() {
 
 function showBar(id) {
   if (document.getElementById("update-bar")) return;
+  // A spectator screen on a wall has nobody to tap the bar: it just reloads onto the new build.
+  if (document.body.classList.contains("watching")) {
+    try { // never a reload loop: at most one automatic reload every 2 minutes
+      const lastAt = Number(sessionStorage.getItem("gt.autoreload") || 0);
+      if (Date.now() - lastAt < 120000) return;
+      sessionStorage.setItem("gt.autoreload", String(Date.now()));
+    } catch {}
+    const u = new URL(location.href);
+    u.searchParams.set("b", id);
+    location.replace(u.toString());
+    return;
+  }
   const bar = document.createElement("div");
   bar.id = "update-bar";
   bar.className = "update-bar";

@@ -29,6 +29,20 @@ export class Lobby extends DurableObject {
     return { ok: true };
   }
 
+  // Robot-vs-robot matches started by the admin route, newest last (only the last 10 are kept), so a
+  // spectator screen at /watch/live can find the newest one. Only room code, game and robot names.
+  async recordMatch({ room, game, robots }) {
+    const list = (await this.ctx.storage.get("matches")) || [];
+    list.push({ room, game, robots: [...(robots || [])], at: Date.now() });
+    await this.ctx.storage.put("matches", list.slice(-10));
+    return { ok: true };
+  }
+
+  async latestMatch() {
+    const list = (await this.ctx.storage.get("matches")) || [];
+    return list.length ? list[list.length - 1] : null;
+  }
+
   // Take the live invite for this robot, if there is one. Consumes it.
   take(robot) {
     const inv = this.invites[robot];

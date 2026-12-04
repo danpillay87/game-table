@@ -19,7 +19,9 @@ const LIMITS = {
   get_state: [120, 60000],
   wait_for_invite: [40, 60000],
   admin: [6, 60000], // counted BEFORE the key check, so the admin key can't be guessed by brute force
+  watch: [150, 60000], // spectator screens: one long-poll every few seconds each; room for a few screens per home
 };
+const WATCH_IDLE_MS = 10 * 60 * 1000; // /watch/live: a finished match stays on screen this long, then "waiting"
 
 // Robots can't draw, so a robot-vs-robot Guess My Doodle would stall: not offered for referee matches.
 const NO_ROBOT_MATCH = new Set(["doodle"]);
@@ -74,6 +76,7 @@ function makeApi(env, request) {
         const r = await stub(code).initMatch({ code, game, robots: list, watchToken });
         if (r.ok) {
           for (const robot of list) await this.lobby().invite(robot, code, "referee");
+          try { await this.lobby().recordMatch({ room: code, game, robots: list }); } catch {} // for /watch/live
           logEvent("robot_match_started", { game, robots: list.join("+") });
           const origin = new URL(request.url).origin;
           return {
@@ -150,6 +153,51 @@ export default {
       if (auth !== "ok") { logEvent("admin_denied", { ip: await ipTag(clientIp(request, env)) }); return json({ error: "Forbidden" }, 403); }
       const b = await request.json().catch(() => ({}));
       return reply(await api.startMatch({ game: b.game, robots: b.robots }));
+    }
+
+    // Spectator screen data (the site's #/watch/live and #/watch/<room> pages). Robot matches only,
+    // public information only, no token needed. Long-polls; ?since=<version>&viewer=<random id>.
+    if (path === "/api/watch/live" && request.method === "GET") {
+      const lim = await api.limit("watch");
+      if (lim) return reply(lim);
+      const latest = await api.lobby().latestMatch().catch(() => null);
+      if (!latest) return json({ mode: "idle", last: null });
+      const same = url.searchParams.get("room") === latest.room;
+      const r = await api.stub(latest.room).spectate({
+        since: same ? url.searchParams.get("since") : -1, timeoutMs: 10000, viewer: url.searchParams.get("viewer"),
+      }).catch(() => ({ error: "gone" }));
+      const idleAfter = Number(env.WATCH_IDLE_MS) > 0 ? Number(env.WATCH_IDLE_MS) : WATCH_IDLE_MS;
+      if (r.busy) {
+        const done = (r.status === "finished" && Date.now() - Date.parse(r.updated_at) > idleAfter) || (r.status === "waiting_for_players" && !r.reserved);
+        return done ? json({ mode: "idle", last: null }) : json({ mode: "busy", error: r.error }, 503);
+      }
+      if (!r.ok) return json({ mode: "idle", last: null });
+      const s = r.state;
+      const stale = s.status === "finished" && Date.now() - Date.parse(s.updated_at) > idleAfter;
+      const neverStarted = s.status === "waiting_for_players" && !s.robots_still_reserved.length;
+      if (stale || neverStarted) {
+        return json({ mode: "idle", last: stale ? { room: s.room, game_title: s.game_title, winner: s.winner, draw: s.draw, players: s.players.map((p) => p && p.name) } : null });
+      }
+      return json({ mode: "match", room: s.room, viewers: r.viewers, state: s });
+    }
+    let wr = path.match(/^\/api\/watch\/room\/([^/]+)$/);
+    if (wr && request.method === "GET") {
+      const lim = await api.limit("watch");
+      if (lim) return reply(lim);
+      const r = await api.call(decodeURIComponent(wr[1]), (rm) => rm.spectate({
+        since: url.searchParams.get("since"), timeoutMs: 20000, viewer: url.searchParams.get("viewer"),
+      })).catch(() => ({ error: "gone" }));
+      if (r.busy) return json({ mode: "busy", error: r.error }, 503);
+      if (!r.ok) return json({ error: "Nothing to watch here: the match has finished and its room has closed, or this isn't a robot match." }, 404);
+      return json({ mode: "match", room: r.state.room, viewers: r.viewers, state: r.state });
+    }
+    // /watch/live and /watch/<room> with no watch token: the big-screen spectator page on the site.
+    if (request.method === "GET" && env.SITE_URL && !url.searchParams.get("t")) {
+      const sw = path.match(/^\/watch\/([^/]+)$/);
+      if (sw) {
+        const target = sw[1].toLowerCase() === "live" ? "live" : encodeURIComponent(normalizeRoomCode(decodeURIComponent(sw[1])) || "live");
+        return new Response(null, { status: 302, headers: { Location: `${env.SITE_URL}#/watch/${target}`, "Cache-Control": "no-store" } });
+      }
     }
 
     // The referee's read-only watch page for a robot match (needs the match's watch token).

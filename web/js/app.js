@@ -218,17 +218,32 @@ async function room(rawCode) {
   current = mount({ app, topMid, code, token, initial: r.state, toast, h, esc });
 }
 
+// Spectator screen. Its code is only downloaded when a watch link is opened.
+async function watch(target) {
+  const me = nav;
+  if (!app.querySelector(".boot")) app.replaceChildren(loadingView("Finding the robots' game…"));
+  let mount;
+  try { mount = (await import("./watch.js")).mountWatch; } catch { window.__gtReady = true; app.replaceChildren(offlineView(() => location.reload(), { back: true })); return; }
+  if (me !== nav) return;
+  window.__gtReady = true;
+  current = mount({ app, topMid, target, h, esc });
+}
+
 function route() {
   nav++;
   current?.destroy?.();
   current = null;
   document.querySelectorAll(".scrim, .confetti").forEach((x) => x.remove());
   const m = location.hash.match(/^#\/room\/([^/?]+)/);
+  // The big-screen spectator page for robot matches: #/watch/live (follows the newest) or #/watch/<room>.
+  const w = !m && location.hash.match(/^#\/watch\/([^/?]+)/);
   // Every screen but the lobby gets the big Back button in place of the logo.
-  backBtn.hidden = !m;
-  brand.hidden = !!m;
+  backBtn.hidden = !m && !w;
+  brand.hidden = !!(m || w);
   document.body.classList.toggle("in-room", !!m);
-  if (m) room(decodeURIComponent(m[1]));
+  document.body.classList.toggle("watching", !!w);
+  if (w) watch(decodeURIComponent(w[1]));
+  else if (m) room(decodeURIComponent(m[1]));
   else { shell.cameFromLobby = false; lobby(); }
   app.focus({ preventScroll: true });
 }

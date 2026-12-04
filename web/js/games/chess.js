@@ -14,7 +14,7 @@ const SHAPES = {
   Q: `<path d="M35 76 Q37 62 38 52 L28 30 L41 41 L44 22 L50 38 L56 22 L59 41 L72 30 L62 52 Q63 62 65 76Z"/><circle cx="28" cy="27" r="5"/><circle cx="44" cy="19" r="5"/><circle cx="56" cy="19" r="5"/><circle cx="72" cy="27" r="5"/>`,
   K: `<path d="M35 76 Q38 62 40 50 Q32 46 34 38 Q36 32 44 32 H56 Q64 32 66 38 Q68 46 60 50 Q62 62 65 76Z"/><rect x="46.5" y="10" width="7" height="22" rx="3"/><rect x="40" y="15" width="20" height="7" rx="3"/>`,
 };
-function pieceSVG(code) {
+export function pieceSVG(code) {
   const white = code[0] === "w";
   const t = code[1];
   return `<svg viewBox="11 5 78 89" class="pc ${white ? "pw" : "pb"}" aria-hidden="true">

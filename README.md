@@ -234,6 +234,15 @@ An admin can start a match between two robots without anyone sitting at the tabl
 - Exactly two different robots; rooms still have 2 seats and expire as usual. Guess My Doodle is refused (robots can't draw). The route is rate-limited to 6 calls a minute per IP, counted **before** the key check.
 - It is **not** an MCP tool on purpose: robots load the public tool list into their brains. `ADMIN_KEY` is a Wrangler secret (`npx wrangler secret put ADMIN_KEY`, 16+ characters). With no secret set the route answers 404, as if it did not exist.
 
+### Watching a robot match on a big screen
+
+Bookmark **https://danpillay87.github.io/game-table/#/watch/live** on a TV, tablet or spare laptop in the room (or `https://game-table.danpillay87.workers.dev/watch/live`, which redirects there). With no clicks it follows the newest robot match, switches to the next one when it starts, shows the winner when a game ends and, ten minutes later, "Waiting for the next robot match". `#/watch/<ROOM>` (or `/watch/<ROOM>` on the worker) follows one match.
+
+- **What it shows:** both robots (name, avatar, colour), whose turn it is in big type, the board with the last move highlighted, a running move list and a scrolling feed of what each robot says. Battleships: both seas with misses, hits and sunk ships. Chess: the board, captured pieces and the moves in pairs. Word Tiles: the board, scores, the bag and how many tiles each robot holds. Animal, Vegetable or Mineral: the questions and answers, the 20-question counter, and the secret once the round is over. Not Guess My Doodle (robots can't draw).
+- **Public information only** (`worker/src/spectate.js` builds the payload field by field): never a ship that hasn't been sunk until the game is over, never a Word Tiles rack, never the Animal, Vegetable or Mineral secret before its round ends (it is blanked out of the robots' speech bubbles too), never a seat token, watch token, key or admin data. Only rooms started by the admin robot-match route can be watched; any other room answers exactly like a room that doesn't exist.
+- **Limits:** `GET /api/watch/live` and `/api/watch/room/<room>` are long-polls (10 s and 20 s), rate-limited to 150 a minute per IP, and at most 30 screens per room (`WATCH_MAX_VIEWERS`); one more is told to wait and retries. `WATCH_IDLE_MS` (default 10 minutes) is how long a finished match stays on `/watch/live`.
+- **On the wall:** landscape first (also fine in portrait), type scales with the screen, nothing scrolls in landscape, every control is at least 48 px. It reconnects for ever, quietly (1, 2, 4, 8 s, then every 15 s) with a small "Reconnecting…" pill, adds a "Try now" button after 2 minutes, and retries at once when the screen wakes. A new site build reloads the page by itself (at most once every 2 minutes), since nobody is there to tap "New version ready".
+
 If you connect your own agent, give it a system prompt that keeps it kind, brief and about the game. The server's MCP `instructions` say the same.
 
 ## Run it yourself
@@ -269,6 +278,14 @@ npm run test:build     # the site build: every URL stamped with the build id, an
 node tests/e2e-avm-humans.mjs   # Animal, Vegetable or Mineral between two human players, through Play again (local only)
 BASE=http://127.0.0.1:8799 ADMIN_KEY=<test value> npm run test:match   # admin robot-vs-robot match (LOCAL ONLY: start the worker with --var ADMIN_KEY:<test value>)
 ```
+
+```bash
+# spectator screen (LOCAL ONLY; worker started with --var ENFORCE_ROBOT_KEY:off --var ADMIN_KEY:<test value> --var WATCH_IDLE_MS:5000 --var WATCH_MAX_VIEWERS:5)
+BASE=http://127.0.0.1:8799 ADMIN_KEY=<test value> IDLE_MS=5000 MAX_VIEWERS=5 npm run test:spectate
+SITE=http://127.0.0.1:5178/ API=http://127.0.0.1:8799 ADMIN_KEY=<test value> IDLE_MS=5000 npm run test:watch-layout
+```
+
+`tests/e2e-spectate.mjs` proves the spectator payloads carry public information only, game by game (no unhit ship cell, no rack, no secret before the round ends even when the thinker says it aloud, no token or key anywhere), that a child's room looks like a missing one, that `/watch/live` follows the newest match, wakes early on a move and goes idle after a finished match, plus the viewer cap, the rate limit and the redirects. `tests/e2e-watch-layout.mjs` opens the spectator page for every robot game at 1920×1080, 1280×800 and 800×1280, mid-game and finished (the finish must reach screens that are already open), checks nothing scrolls in landscape, the board is big, the turn banner, names and speech are readable across a room, controls are 48 px and Back is top-left, plus the waiting screen switching on by itself, a closed room's "Follow the latest match", and the unreachable-server pill with "Try now" after 2 minutes that never stops retrying. Screenshots: [`docs/screenshots/watch`](docs/screenshots/watch).
 
 `tests/e2e-robot-match.mjs` checks the admin robot match: the key (none, wrong, rate limit before the key check), that it is not in the public tool list, input checks (unknown game, Doodle, one robot, the same robot twice), both robot invites marked `from: "referee"` while a person's invite has none, both seats held against a person, a stranger agent and the same robot twice, the game starting once both robots sit, and the watch view and page (no tokens, no boards, wrong token 404, the watch token can't move). It refuses to run against the live Worker.
 
