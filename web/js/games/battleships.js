@@ -1,6 +1,5 @@
 // Battleships UI. The server is authoritative; this file only renders state and sends moves.
 import { FLEET, SIZE, ROWS, shipCells, randomFleet, cellName } from "../../shared/games/battleships.js";
-import { Live } from "../net.js";
 import { createTable } from "../table.js";
 import { sfx } from "../sound.js";
 
@@ -271,16 +270,11 @@ export function mountBattleships({ app, topMid, code, token, initial, toast, h, 
   });
   big.sea.addEventListener("pointerleave", () => mode === "place" && renderPlacement());
 
-  const live = new Live(code, token, {
+  const live = table.connect(code, token, {
     onState: render,
     onError: (m) => { pending = false; big.cells.forEach((c) => c.classList.remove("aim")); toast(m); },
-    onStatus: (s) => {
-      if (s === "offline") banner("Reconnecting…", false, true);
-      if (s === "expired") { toast("This room has closed. Start a new game!", 4000); setTimeout(() => (location.hash = "#/"), 1500); }
-    },
   });
-  table.onHush = () => live.send({ type: "hush" });
   render(initial);
 
-  return { destroy() { live.close(); table.destroy(); } };
+  return { destroy() { table.destroy(); } };
 }

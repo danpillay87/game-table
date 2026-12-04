@@ -1,5 +1,4 @@
 // Chess UI. Rules live on the server; the state carries legal moves, so the browser needs no chess engine.
-import { Live } from "../net.js";
 import { createTable } from "../table.js";
 import { sfx } from "../sound.js";
 
@@ -246,16 +245,11 @@ export function mountChess({ app, topMid, code, token, initial, toast, h, esc })
     renderMarks(state);
   });
 
-  const live = new Live(code, token, {
+  const live = table.connect(code, token, {
     onState: render,
     onError: (m) => { pending = false; toast(m); },
-    onStatus: (s) => {
-      if (s === "offline") banner("Reconnecting…", false, true);
-      if (s === "expired") { toast("This room has closed. Start a new game!", 4000); setTimeout(() => (location.hash = "#/"), 1500); }
-    },
   });
-  table.onHush = () => live.send({ type: "hush" });
   render(initial);
-  return { destroy() { live.close(); table.destroy(); } };
+  return { destroy() { table.destroy(); } };
 }
 

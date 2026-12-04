@@ -3,8 +3,10 @@
 import { avatarSVG } from "./avatar.js";
 import { sfx } from "./sound.js";
 import { API } from "./config.js";
-import { savedToken } from "./net.js";
+import { savedToken, Live } from "./net.js";
+import { shell, goLobby } from "./shell.js";
 
+let activeTable = null;
 export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
   const root = h(`<section class="room ${gameClass}">
     <aside class="side">
@@ -26,6 +28,7 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
   const $ = (s) => root.querySelector(s);
   const shownSpeech = new Set();
   const api = {};
+  activeTable = api;
   let currentRoom = null;
   let bubbleTimer = null, talkTimer = null, seenFirst = false, lastStatus = null;
 
@@ -62,10 +65,12 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
   function renderChrome(st, { thinking = false } = {}) {
     const opp = st.players[1 - seat];
     const me = st.players[seat];
+    lastState = st;
     topMid.innerHTML = `<span class="code-chip">Room <b>${esc(st.room)}</b>${opp ? `<span class="score">${esc(me.name)} ${me.score} · ${opp.score} ${esc(opp.name)}</span>` : ""}</span>`;
     currentRoom = st.room;
-    // Show the invite buttons until a robot has actually sat down.
-    $(".invite").classList.toggle("hidden", !!opp && opp.kind === "agent");
+    // Show the invite buttons only while there is an empty seat for a robot to take
+    // (never once both seats are taken, e.g. playing Pebble).
+    $(".invite").classList.toggle("hidden", !!opp);
     const av = $(".friend .avatar");
     const key = opp ? `${opp.name}|${opp.color}|${opp.kind}` : "empty";
     if (av.dataset.key !== key) { av.innerHTML = avatarSVG(opp); av.dataset.key = key; }
@@ -175,7 +180,7 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
         <button class="link-btn" data-a="look">Look at the board</button></div>
         <button class="btn soft small peek-btn" data-a="show">Show result</button>`, "finish-o");
       o.querySelector('[data-a="again"]').onclick = () => { sfx.tap(); onAgain(); };
-      o.querySelector('[data-a="home"]').onclick = () => (location.hash = "#/");
+      o.querySelector('[data-a="home"]').onclick = () => { sfx.tap(); goLobby(); };
       o.querySelector('[data-a="look"]').onclick = () => o.classList.add("peek");
       o.querySelector('[data-a="show"]').onclick = () => o.classList.remove("peek");
       // Celebrate only when the game ends while we're watching, not when reopening a finished room.
@@ -184,8 +189,51 @@ export function createTable({ app, topMid, h, esc, seat, gameClass = "" }) {
     return true;
   }
 
+  // ---------- the live connection, shared by every game ----------
+  // Games call table.connect() instead of new Live(): the table shows "Reconnecting…", the
+  // "Couldn't reconnect" card (Try again / Back to lobby), and takes the child back to the lobby
+  // with a friendly message when the room has closed.
+  let live = null, lastState = null, connCard = null;
+  function connLost(show) {
+    if (!show) { connCard?.remove(); connCard = null; return; }
+    if (connCard) { connCard.classList.remove("trying"); return; }
+    connCard = h(`<div class="conn-lost" role="alertdialog" aria-modal="true" aria-labelledby="conn-lost-title"><div class="card">
+      <svg class="boot-mark sad" viewBox="0 0 64 64" aria-hidden="true"><use href="#table-mark"/></svg>
+      <h2 id="conn-lost-title">Couldn't reconnect</h2>
+      <p>We lost the game table. Check the internet, then try again.</p>
+      <p class="trying-msg" aria-live="polite">Trying again…</p>
+      <div class="conn-btns"><button class="btn" data-a="retry">Try again</button><button class="btn soft" data-a="lobby">Back to lobby</button></div></div></div>`);
+    connCard.querySelector('[data-a="retry"]').onclick = () => { sfx.tap(); connCard.classList.add("trying"); live?.retryNow(); };
+    connCard.querySelector('[data-a="lobby"]').onclick = () => { sfx.tap(); goLobby(); };
+    document.body.append(connCard);
+    connCard.querySelector('[data-a="retry"]').focus();
+  }
+  function connect(code, token, { onState, onError, timing } = {}) {
+    live = new Live(code, token, {
+      timing,
+      onState: (st) => { lastState = st; connLost(false); onState(st); },
+      onError,
+      onStatus: (s) => {
+        root.dataset.conn = s;
+        if (s === "online") connLost(false);
+        else if (s === "offline") { if (!connCard) banner("Reconnecting…", false, true); }
+        else if (s === "gaveup") connLost(true);
+        else if (s === "expired") { connLost(false); goLobby("That room has closed, so the game is over. Pick a game to play again!"); }
+      },
+    });
+    api.onHush ??= () => live.send({ type: "hush" });
+    api.live = live;
+    return live;
+  }
+  // Leaving mid-game asks first; leaving a waiting room or a finished game doesn't.
+  shell.leaveGuard = () => !!lastState && lastState.status === "playing" && !!lastState.players?.[1 - seat];
+
   return Object.assign(api, {
-    root, $, renderChrome, banner, overlay, confetti, waitingCard, finish,
-    destroy() { clearTimeout(bubbleTimer); clearTimeout(talkTimer); topMid.innerHTML = ""; },
+    root, $, renderChrome, banner, overlay, confetti, waitingCard, finish, connect,
+    destroy() {
+      clearTimeout(bubbleTimer); clearTimeout(talkTimer); topMid.innerHTML = "";
+      live?.close(); connLost(false);
+      if (shell.leaveGuard && api === activeTable) shell.leaveGuard = null;
+    },
   });
 }

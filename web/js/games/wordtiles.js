@@ -1,6 +1,5 @@
 // Word Tiles UI. Spelling is checked on the server; placement and score previews use the shared rules.
 import { SIZE, ROWS, BONUS, VALUES, RACK, cellName, scorePlacement } from "../../shared/games/wordtiles.js";
-import { Live } from "../net.js";
 import { API } from "../config.js";
 import { createTable } from "../table.js";
 import { sfx } from "../sound.js";
@@ -40,7 +39,7 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
       <div class="preview" aria-live="polite"></div>
       <div class="w-actions">
         <button class="btn mint" data-a="play" disabled>Play</button>
-        <button class="btn soft small" data-a="recall" title="Take your tiles back">↩ <span class="long">Take back</span><span class="short">Back</span></button>
+        <button class="btn soft small" data-a="recall" title="Take your tiles back">↩ <span class="long">Take back</span><span class="short">Undo</span></button>
         <button class="btn soft small" data-a="shuffle" title="Mix up your letters">🔀 <span class="long">Shuffle</span><span class="short">Mix</span></button>
         <button class="btn soft small" data-a="ideas" title="Words you could make">💡 Ideas</button>
         <button class="btn soft small" data-a="swap">Swap</button>
@@ -290,15 +289,10 @@ export function mountWordTiles({ app, topMid, code, token, initial, toast, h, es
     o.querySelector('[data-a="no"]').onclick = () => overlay(null);
   };
 
-  const live = new Live(code, token, {
+  const live = table.connect(code, token, {
     onState: render,
     onError: (m) => { pending = false; toast(m, 3800); if (state) preview(); },
-    onStatus: (s) => {
-      if (s === "offline") banner("Reconnecting…", false, true);
-      if (s === "expired") { toast("This room has closed. Start a new game!", 4000); setTimeout(() => (location.hash = "#/"), 1500); }
-    },
   });
-  table.onHush = () => live.send({ type: "hush" });
   render(initial);
-  return { destroy() { live.close(); table.destroy(); } };
+  return { destroy() { table.destroy(); } };
 }

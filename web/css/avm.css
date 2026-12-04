@@ -52,3 +52,33 @@
   .avm-log li { font-size: 16px; }
   .avm-q { font-size: 22px; }
 }
+
+/* landscape: the question card fills the height left for it; the log scrolls inside it */
+@media (orientation: landscape) {
+  .game-avm .board-wrap { width: min(100%, 680px); }
+  .avmcard { width: 100%; max-height: var(--board-h); min-height: 0; }
+  .avm-log { flex: 1 1 auto; min-height: 40px; max-height: none; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .avmcard { padding: 10px 12px; gap: 8px; }
+  .qcount { font-size: 17px; }
+  .qbar { height: 10px; }
+  .avm-log li { font-size: 15px; padding: 4px 10px; }
+  .avm-q { font-size: 19px; }
+  .avm-label { font-size: 15px; }
+  .bigbtn { min-height: 56px; font-size: 16px; padding: 4px; }
+  .bigbtn .em { font-size: 24px; }
+  .bigbtn small { display: none; }
+  .avm-in { font-size: 18px; padding: 8px 12px; }
+}
+@media (orientation: landscape) {
+  .avmcard { overflow-y: auto; overscroll-behavior: contain; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .avm-log { min-height: 0; }
+  .avm-log li.none { display: none; }
+  .avmcard { gap: 6px; }
+}
+@media (orientation: landscape) {
+  .game-avm .board-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+}

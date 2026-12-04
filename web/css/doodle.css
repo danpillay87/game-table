@@ -49,7 +49,7 @@
 .reveal .big-emoji { font-size: 72px; line-height: 1.1; animation: pop 0.6s var(--ease-spring); }
 .game-doodle .stage { gap: 14px; }
 
-@media (max-width: 1099px) {
+@media (orientation: portrait) {
   .dpad { --cv: clamp(240px, 100cqi - 24px, 620px); }
 }
 @media (max-width: 620px) {
@@ -87,4 +87,24 @@
 @media (max-width: 620px) {
   .guessform { flex-wrap: wrap; }
   .yes-btn { font-size: 19px; }
+}
+
+/* landscape: canvas beside its tools (crayons, guess box), both on screen without scrolling */
+@media (orientation: landscape) {
+  .game-doodle .stage { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+    align-items: start; justify-items: center; column-gap: 14px; }
+  .game-doodle .banner { grid-column: 1 / -1; }
+  .game-doodle .board-wrap { grid-column: 1; grid-row: 2; }
+  .game-doodle .stage-extra { grid-column: 2; grid-row: 2; max-height: var(--board-h); overflow-y: auto; align-self: stretch; padding: 4px 4px 10px; }
+  .dpad { --cv: clamp(180px, min(100cqi - 260px, var(--board-h) - 4px), 600px); }
+  .dtools { width: 100%; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .dpad { padding: 6px; border-radius: 16px; --cv: clamp(160px, min(100cqi - 220px, var(--board-h) + 4px), 600px); }
+  .dcanvas { border-radius: 12px; }
+  .crayon { width: 36px; height: 36px; border-width: 3px; }
+  .game-doodle .stage { column-gap: 10px; }
+  .guessform { flex-wrap: wrap; }
+  .guessin { font-size: 18px; padding: 8px 12px; }
+  .yes-btn { min-height: 52px; font-size: 18px; }
 }

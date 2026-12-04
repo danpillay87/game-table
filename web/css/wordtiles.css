@@ -91,7 +91,7 @@
 .game-words .friend { padding: 12px 16px; }
 .game-words .friend .avatar { width: 72px; height: 72px; }
 
-@media (max-width: 1099px) {
+@media (orientation: portrait) {
   .wboard { --wc: clamp(24px, (100cqi - 66px) / 11, 58px); transform: none; }
   .rack { --rt: clamp(38px, (100cqi - 100px) / 7, 62px); }
   .w-actions { grid-template-columns: repeat(5, 1fr); }
@@ -116,18 +116,45 @@
 }
 
 /* desktop: if the side column is taller than the screen, let it scroll by itself */
-@media (min-width: 1100px) {
+@media (orientation: landscape) {
   .game-words .side { overflow-y: auto; margin: 0 -12px; padding: 0 12px 12px; scrollbar-width: thin; }
   .game-words .plays li:nth-child(n + 4) { display: none; }
 }
 .w-actions .short { display: none; }
-@media (min-width: 1100px) {
+@media (orientation: landscape) {
   .game-words .w-actions { grid-template-columns: repeat(5, 1fr); gap: 6px; }
   .game-words .w-actions .btn.small { font-size: 15px; padding: 0 2px; }
   .game-words .w-actions .long { display: none; }
   .game-words .w-actions .short { display: inline; }
   .game-words .rack-card { gap: 8px; padding: 14px; }
 }
-@media (min-width: 1100px) {
+@media (orientation: landscape) {
   .game-words .w-actions .btn.small { white-space: nowrap; gap: 4px; }
+}
+
+/* landscape: board sized from the height left for it; buttons stay >= 48 px */
+.w-actions .btn.small { min-height: 48px; }
+@media (orientation: landscape) {
+  .wboard { --wc: clamp(14px, min((100cqi - 80px) / 11, (var(--board-h) - 64px) / 11), 56px); }
+  .game-words .side { margin: 0 -8px; padding: 2px 8px 12px; }
+  .rack { --rt: clamp(30px, (100cqi - 70px) / 7, 46px); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .wboard { --wg: 2px; --wc: clamp(14px, min((100cqi - 40px) / 11, (var(--board-h) - 40px) / 11), 56px);
+    padding: 6px 6px 6px 4px; border-radius: 14px; transform: none; box-shadow: 0 5px 0 -2px #e3cfdc, 0 14px 24px -16px rgba(73, 52, 110, 0.5); }
+  .w-grid { grid-template-columns: 12px auto; grid-template-rows: 12px auto; gap: 2px; }
+  .w-cols, .w-rows { font-size: 9px; }
+  .wsq { border-radius: 4px; }
+  .blabel small { display: none; }
+  .blabel b { font-size: calc(var(--wc) * 0.4); }
+  .rack-card, .score-card { padding: 10px; gap: 8px; }
+  .game-words .friend .avatar { width: 48px; height: 48px; }
+  .game-words .friend { padding: 8px 10px; }
+}
+@media (orientation: landscape) {
+  .rack { --rt: clamp(20px, (100cqi - 64px) / 7, 46px); gap: 4px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .game-words .w-actions { grid-template-columns: repeat(3, 1fr); }
+  .game-words .w-actions [data-a="play"] { min-height: 48px; }
 }

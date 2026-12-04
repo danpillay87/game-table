@@ -476,12 +476,12 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 .art.doodle { background: linear-gradient(180deg, #e8f4ff, #d3e6fb); }
 .game-card .art { height: clamp(150px, 26vw, 230px); }
 
-@media (max-height: 740px) and (min-width: 1100px) {
+@media (max-height: 740px) and (orientation: landscape) {
   .friend .avatar { width: 76px; height: 76px; }
 }
 
 /* Tablet and phone: one column. Friend, bubble, banner, their sea, then your sea. */
-@media (max-width: 1099px) {
+@media (orientation: portrait) {
   .room { display: flex; flex-direction: column; align-items: stretch; height: auto; min-height: 0;
     max-width: 760px; gap: 14px; padding: 4px 16px 28px; }
   .side, .stage { display: contents; }
@@ -549,7 +549,7 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 }
 
 /* chess responsive */
-@media (max-width: 1099px) {
+@media (orientation: portrait) {
   .cboard { --sq: clamp(30px, (100cqi - 64px) / 8, 74px); transform: none; }
   .chess-info { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; }
   .chess-info .moves-title, .chess-info .move-list, .chess-info .link-btn { grid-column: 1 / -1; }
@@ -580,3 +580,149 @@ main { min-height: calc(100vh - var(--top-h)); outline: none; }
 .invite-btn:disabled { opacity: .6; }
 .invite-msg { margin-top: 8px; min-height: 1.3em; font-weight: 500; }
 .invite-msg.bad { color: #b3452f; }
+
+/* ---------- shell: Back button, sticky header, dialogs, connection card (every game) ---------- */
+[hidden] { display: none !important; }
+.top { position: sticky; top: 0; z-index: 25; background: linear-gradient(180deg, rgba(253, 236, 236, 0.96), rgba(250, 236, 242, 0.9)); }
+.back-btn {
+  min-width: 48px; min-height: 52px; padding: 0 18px 0 12px; border: 0; border-radius: 18px; cursor: pointer; flex: none;
+  display: inline-flex; align-items: center; gap: 6px; font-size: 21px; font-weight: 600; color: var(--ink);
+  background: var(--cream); box-shadow: 0 5px 0 #e4dbe9, 0 12px 22px -12px rgba(73, 52, 110, 0.45);
+  transition: transform 0.15s var(--ease-out);
+}
+.back-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #e4dbe9; }
+.back-btn:focus-visible { outline: 3px solid var(--lilac); outline-offset: 3px; }
+.back-arrow { font-size: 26px; line-height: 1; }
+.flash { max-width: 640px; margin: 4px auto 6px; padding: 14px 20px; font-size: 19px; text-align: center; background: #fff7df; }
+.boot-btns { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.boot-btns .btn { min-width: 160px; }
+
+/* dialogs: a Back button that stays put while the body scrolls */
+.sheet { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); padding: 14px 20px 26px; }
+.sheet-top { display: flex; flex: none; margin-bottom: 4px; }
+.sheet-body { overflow-y: auto; min-height: 0; padding: 0 10px 8px; overscroll-behavior: contain; }
+.leave { padding: 0 6px; }
+.leave-face { font-size: 54px; line-height: 1; margin-bottom: 4px; }
+.leave-btns { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+.leave-btns .btn { flex: 1 1 180px; }
+.leave-scrim .sheet { width: min(520px, calc(100% - 24px)); }
+
+/* "Couldn't reconnect": covers the game but not the header, so Back stays visible */
+.conn-lost { position: fixed; inset: var(--top-h) 0 0 0; z-index: 24; display: grid; place-items: center; padding: 16px; background: rgba(255, 250, 246, 0.72); overflow-y: auto; }
+.conn-lost .card { max-width: 460px; padding: 22px 26px 26px; text-align: center; animation: rise 0.45s var(--ease-spring); }
+.conn-lost h2 { margin: 0 0 6px; font-size: 30px; font-weight: 600; }
+.conn-lost p { margin: 0 0 14px; font-size: 19px; color: var(--ink-soft); }
+.conn-lost .boot-mark { width: 72px; height: 72px; }
+.conn-lost .trying-msg { display: none; }
+.conn-lost.trying .trying-msg { display: block; }
+.conn-btns { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.conn-btns .btn { flex: 1 1 170px; }
+.sheet { overflow: hidden; }
+
+/* ---------- landscape: board on one side, friend + controls on the other, no page scroll ----------
+   Every game uses the same frame. --board-h is the height a game's board may use (screen minus
+   header, banner and padding); each game sizes its cells from min(width, --board-h). */
+@media (orientation: landscape) {
+  .room {
+    height: calc(100dvh - var(--top-h)); min-height: 0;
+    grid-template-columns: clamp(220px, 30vw, 360px) minmax(0, 1fr); gap: clamp(10px, 2vw, 22px);
+    padding: 4px clamp(10px, 2vw, 26px) 12px;
+  }
+  .side { overflow-y: auto; overscroll-behavior: contain; margin: 0 -8px; padding: 2px 8px 12px; scrollbar-width: thin; container-type: inline-size; }
+  .stage { --stage-chrome: 104px; --board-h: calc(100dvh - var(--top-h) - var(--stage-chrome)); justify-content: flex-start; }
+  .board { --cell: clamp(14px, min((100cqi - 100px) / 10, (var(--board-h) - 100px) / 10), 64px); }
+  .side .board.small { --cell: clamp(12px, (100cqi - 70px) / 10, 25px); }
+  .cboard { --sq: clamp(18px, min((100cqi - 90px) / 8, (var(--board-h) - 56px) / 8), 78px); }
+  .overlay { overflow-y: auto; }
+  .overlay .card { max-height: 100%; overflow-y: auto; }
+}
+/* Short landscape (phones on their side, small Chromebooks): tighter header, banner and boards. */
+@media (orientation: landscape) and (max-height: 520px) {
+  :root { --top-h: 56px; }
+  .top { padding: 0 10px; gap: 8px; }
+  .brand span { display: none; }
+  .code-chip { font-size: 14px; padding: 4px 6px 4px 12px; gap: 6px; }
+  .code-chip b { font-size: 16px; letter-spacing: 1px; }
+  .code-chip .score { font-size: 14px; padding: 2px 8px; }
+  .room { padding: 2px 10px 6px; gap: 10px; grid-template-columns: clamp(200px, 30vw, 280px) minmax(0, 1fr); }
+  .stage { --stage-chrome: 62px; gap: 6px; }
+  .side { gap: 8px; }
+  .banner { min-height: 40px; font-size: 17px; padding: 4px 16px; }
+  .banner.go { transform: none; }
+  .friend { padding: 8px 10px; gap: 10px; }
+  .friend .avatar { width: 48px; height: 48px; }
+  .friend .name { font-size: 19px; }
+  .friend .status { font-size: 14px; margin-top: 2px; }
+  .bubble { font-size: 16px; padding: 8px 12px; min-height: 0; }
+  .board { --gap: 2px; --cell: clamp(12px, min((100cqi - 60px) / 10, (var(--board-h) - 50px) / 10), 64px);
+    padding: 6px 8px 8px 6px; border-radius: 16px; transform: none;
+    box-shadow: 0 5px 0 -2px #e3cfdc, 0 14px 24px -16px rgba(73, 52, 110, 0.5); }
+  .board .grid-area { grid-template-columns: 14px auto; grid-template-rows: 14px auto; gap: 2px; }
+  .board:not(.small) .col-labels, .board:not(.small) .row-labels { font-size: 11px; }
+  .cell { border-radius: 5px; }
+  .sea { border-radius: 9px; }
+  .board.shake { animation: shakeflat 0.45s ease; }
+  .tray { padding: 10px; gap: 8px; }
+  .tray h3 { font-size: 19px; }
+  .tray p { font-size: 14px; }
+  .ship-pick { min-height: 48px; font-size: 15px; }
+  .mine { padding: 10px; }
+  .cboard { --sq: clamp(16px, min((100cqi - 50px) / 8, (var(--board-h) - 30px) / 8), 78px);
+    padding: 6px 8px 6px 4px; border-radius: 16px; transform: none; box-shadow: 0 5px 0 -2px #e3cfdc, 0 14px 24px -16px rgba(73, 52, 110, 0.5); }
+  .c-grid { grid-template-columns: 12px auto; grid-template-rows: auto 12px; gap: 2px; }
+  .c-ranks, .c-files { font-size: 10px; }
+  .c-squares { border-radius: 10px; }
+  .chess-info { padding: 10px 12px; }
+  .overlay { border-radius: 16px; }
+  .overlay .card { padding: 12px 16px; }
+  .overlay h2 { font-size: 21px; margin-bottom: 4px; }
+  .overlay p { font-size: 15px; margin-bottom: 8px; }
+  .finish h2 { font-size: 24px; }
+  .big-code { font-size: 24px; letter-spacing: 2px; padding: 4px 12px; margin: 2px 0 6px; }
+  .overlay .btn { min-height: 48px; font-size: 17px; }
+  .invite { padding: 8px; }
+  .invite-btn { min-height: 48px; font-size: 1rem; }
+  .sheet { padding: 8px 14px 14px; }
+  .sheet h2 { font-size: 22px; }
+  .sheet p.sub { font-size: 15px; margin-bottom: 10px; }
+  .players { gap: 8px; margin-bottom: 12px; }
+  .player-pick { padding: 4px 2px; font-size: 14px; }
+  .player-pick .face { width: 44px; height: 44px; font-size: 28px; }
+  .code-input { min-height: 52px; font-size: 22px; }
+  .conn-lost .card { padding: 12px 18px 16px; }
+  .conn-lost .boot-mark { width: 44px; height: 44px; margin: 0; }
+  .conn-lost h2 { font-size: 22px; }
+  .conn-lost p { font-size: 15px; margin-bottom: 8px; }
+}
+@media (orientation: landscape) and (max-height: 520px) { .isle { display: none; } }
+/* portrait stacking order for parts every game may use */
+@media (orientation: portrait) {
+  .invite { order: 2; }
+  .stage-extra { order: 4; }
+}
+@media (orientation: landscape) {
+  .side > * { flex-shrink: 0; }
+}
+.code-chip b { white-space: nowrap; }
+@media (max-width: 420px) {
+  .code-chip { font-size: 0; gap: 0; padding: 8px 12px; }
+  .code-chip b { font-size: 16px; }
+}
+/* landscape: the side column is short, so Battleships' "I'm ready!" and Turn/Shuffle come first */
+@media (orientation: landscape) {
+  .tray h3 { order: -3; }
+  .tray [data-a="ready"] { order: -2; }
+  .tray .row { order: -1; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .tray p { display: none; }
+  .ship-list { display: grid; grid-template-columns: 1fr 1fr; }
+  .ship-pick { font-size: 0; justify-content: center; }
+  .ship-pick .mini { height: 18px; max-width: 100%; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .ship-list .ship-pick { min-width: 0; overflow: hidden; padding: 4px 6px; }
+  .ship-pick .mini { flex-shrink: 1; min-width: 0; }
+  .ship-pick .mini svg { width: 100%; }
+  .tray .row .btn { font-size: 15px; padding: 0 6px; }
+}

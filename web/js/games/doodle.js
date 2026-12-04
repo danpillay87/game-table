@@ -1,6 +1,5 @@
 // Guess My Doodle UI (freeform). The drawer draws anything on the canvas (a secret word is optional);
 // the guesser types any guess; everyone sees the guesses live; the drawer taps "Yes, that's it!"; pass the pen.
-import { Live } from "../net.js";
 import { createTable } from "../table.js";
 import { sfx } from "../sound.js";
 
@@ -280,16 +279,11 @@ export function mountDoodle({ app, topMid, code, token, initial, toast, h, esc }
     o.querySelector('[data-a="no"]').onclick = () => overlay(null);
   };
 
-  live = new Live(code, token, {
+  live = table.connect(code, token, {
     onState: render,
     onError: (m) => { pending = []; paint(); toast(m); },
-    onStatus: (s) => {
-      if (s === "offline") banner("Reconnecting…", false, true);
-      if (s === "expired") { toast("This room has closed. Start a new game!", 4000); setTimeout(() => (location.hash = "#/"), 1500); }
-    },
   });
-  table.onHush = () => live.send({ type: "hush" });
   render(initial);
   requestAnimationFrame(fit);
-  return { destroy() { live.close(); ro.disconnect(); cancelAnimationFrame(anim); table.destroy(); } };
+  return { destroy() { ro.disconnect(); cancelAnimationFrame(anim); table.destroy(); } };
 }

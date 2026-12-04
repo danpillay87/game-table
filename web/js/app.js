@@ -2,6 +2,7 @@ import { HUMAN_PLAYERS, normalizeRoomCode } from "../shared/util.js";
 import { createRoom, joinRoom, savedToken, saveToken } from "./net.js";
 import { setSound, soundOn, sfx } from "./sound.js";
 import { API } from "./config.js";
+import { shell, sheet, goLobby, takeFlash, backPressed } from "./shell.js";
 
 const app = document.getElementById("app");
 const topMid = document.getElementById("top-mid");
@@ -21,13 +22,15 @@ const loadingView = (text = "Setting up the table…") => h(`<section class="boo
   <svg class="boot-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#table-mark"/></svg>
   <p>${esc(text)}</p><div class="boot-dots"><i></i><i></i><i></i></div></div></section>`);
 
-function offlineView(retry) {
+function offlineView(retry, { back = false } = {}) {
   const el = h(`<section class="boot" role="alert"><div class="boot-card">
     <svg class="boot-mark sad" viewBox="0 0 64 64" aria-hidden="true"><use href="#table-mark"/></svg>
     <p><b>We couldn't reach the game server.</b></p>
     <p class="boot-sub">Check the internet connection, then try again.</p>
-    <button class="btn" type="button">Try again</button></div></section>`);
-  el.querySelector("button").onclick = () => { sfx.tap(); retry(); };
+    <div class="boot-btns"><button class="btn" type="button" data-a="retry">Try again</button>
+    ${back ? '<button class="btn soft" type="button" data-a="lobby">Back to lobby</button>' : ""}</div></div></section>`);
+  el.querySelector('[data-a="retry"]').onclick = () => { sfx.tap(); retry(); };
+  el.querySelector('[data-a="lobby"]')?.addEventListener("click", () => { sfx.tap(); goLobby(); });
   return el;
 }
 
@@ -99,7 +102,9 @@ async function lobby() {
   if (me !== nav) return;
   window.__gtReady = true;
   if (!ok) { app.replaceChildren(offlineView(() => { app.replaceChildren(loadingView()); lobby(); })); return; }
+  const flash = takeFlash();
   const el = h(`<section class="lobby">
+    ${flash ? `<div class="flash card" role="status"><span aria-hidden="true">👋</span> ${esc(flash)}</div>` : ""}
     <div class="hero"><h1>Pull up a chair!</h1><p>Pick a game. Your robot friend is ready to play.</p></div>
     <div class="games">${CARDS.map((c) => `
       <button class="game-card ${c.live ? "" : "soon"}" data-game="${c.id}" ${c.live ? "" : 'aria-disabled="true"'}>
@@ -131,13 +136,6 @@ function wirePicker(root) {
   }));
 }
 
-function sheet(inner) {
-  const s = h(`<div class="scrim"><div class="sheet card" role="dialog" aria-modal="true">${inner}</div></div>`);
-  s.addEventListener("click", (e) => { if (e.target === s) s.remove(); });
-  document.body.append(s);
-  return s;
-}
-
 function setupSheet(game) {
   const s = sheet(`
     <h2>Who's playing ${game.title}?</h2><p class="sub">Choose your animal.</p>
@@ -160,14 +158,12 @@ function setupSheet(game) {
         const r = await joinRoom(code, me.name, savedToken(code));
         if (r.error) { toast(r.error, 3800); return; }
         saveToken(r.code, r.token);
-        s.remove();
-        location.hash = `#/room/${r.code}`;
+        enterRoom(s, r.code);
       } else {
         const r = await createRoom(game.id, me.name, act === "pebble");
         if (r.error) { toast(r.error); return; }
         saveToken(r.code, r.token);
-        s.remove();
-        location.hash = `#/room/${r.code}`;
+        enterRoom(s, r.code);
       }
     } catch {
       toast("Can't reach the game table right now. Check the internet and try again.", 4000);
@@ -179,18 +175,29 @@ function setupSheet(game) {
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") go("join"); });
 }
 
+// From the setup sheet into a room. Back (ours or the browser's) then returns to the lobby.
+function enterRoom(s, code) {
+  s.close();
+  shell.cameFromLobby = true;
+  location.hash = `#/room/${code}`;
+}
+
 async function room(rawCode) {
   const code = normalizeRoomCode(rawCode);
   if (!code) { location.hash = "#/"; return; }
   let token = savedToken(code);
   if (!token) {
     // Arrived by link: pick an animal, then take the free seat.
-    const s = sheet(`<h2>Join room ${code}</h2><p class="sub">Choose your animal.</p>${pickerHTML()}<button class="btn" data-act="join">Sit down</button>`);
+    const me0 = nav;
+    let left = false;
+    const s = sheet(`<h2>Join room ${code}</h2><p class="sub">Choose your animal.</p>${pickerHTML()}<button class="btn" data-act="join">Sit down</button>`,
+      { onBack: () => { left = true; goLobby(); } });
     wirePicker(s);
-    await new Promise((res) => s.querySelector("[data-act]").addEventListener("click", res));
+    await new Promise((res) => { s.querySelector("[data-act]").addEventListener("click", res); });
+    if (left || me0 !== nav) return;
     const r = await joinRoom(code, myPick().name).catch(() => ({ error: "Can't reach the game table right now." }));
-    s.remove();
-    if (r.error) { toast(r.error, 4000); location.hash = "#/"; return; }
+    s.close();
+    if (r.error) { goLobby(r.error); return; }
     token = r.token;
     saveToken(code, token);
   }
@@ -198,13 +205,13 @@ async function room(rawCode) {
   if (!app.querySelector(".boot")) app.replaceChildren(loadingView("Getting the room ready…"));
   const r = await fetch(`${API}/api/rooms/${code}?token=${token}`).then((x) => x.json()).catch(() => null);
   if (me !== nav) return;
-  if (!r) { window.__gtReady = true; app.replaceChildren(offlineView(() => route())); return; }
-  if (r.error) { toast(r.error, 4000); location.hash = "#/"; return; }
+  if (!r) { window.__gtReady = true; app.replaceChildren(offlineView(() => route(), { back: true })); return; }
+  if (r.error) { goLobby(/no room|expired/i.test(r.error) ? "That room has closed, so the game is over. Pick a game to play again!" : r.error); return; }
   if (!r.state.you) { saveToken(code, ""); return room(code); } // old seat from an expired room
   const load = GAME_UIS[r.state.game];
-  if (!load) { toast("That game isn't ready yet."); location.hash = "#/"; return; }
+  if (!load) { goLobby("That game isn't ready yet."); return; }
   let mount;
-  try { mount = await load(); } catch { window.__gtReady = true; app.replaceChildren(offlineView(() => location.reload())); return; }
+  try { mount = await load(); } catch { window.__gtReady = true; app.replaceChildren(offlineView(() => location.reload(), { back: true })); return; }
   if (me !== nav) return;
   window.__gtReady = true;
   current = mount({ app, topMid, code, token, initial: r.state, toast, h, esc });
@@ -216,9 +223,16 @@ function route() {
   current = null;
   document.querySelectorAll(".scrim, .confetti").forEach((x) => x.remove());
   const m = location.hash.match(/^#\/room\/([^/?]+)/);
+  // Every screen but the lobby gets the big Back button in place of the logo.
+  backBtn.hidden = !m;
+  brand.hidden = !!m;
+  document.body.classList.toggle("in-room", !!m);
   if (m) room(decodeURIComponent(m[1]));
-  else lobby();
+  else { shell.cameFromLobby = false; lobby(); }
   app.focus({ preventScroll: true });
 }
+const backBtn = document.getElementById("back-btn");
+const brand = document.querySelector(".top .brand");
+backBtn.addEventListener("click", () => { sfx.tap(); backPressed(); });
 window.addEventListener("hashchange", route);
 route();

@@ -1,6 +1,5 @@
 // Animal, Vegetable or Mineral UI. The thinker types a secret (or takes an idea) and answers with big buttons;
 // the asker types yes/no questions and can make a final guess any time. The secret never reaches the asker's screen.
-import { Live } from "../net.js";
 import { createTable } from "../table.js";
 import { sfx } from "../sound.js";
 import { IDEAS, MAX_QUESTIONS } from "../../shared/games/avm.js";
@@ -168,15 +167,10 @@ export function mountAvm({ app, topMid, code, token, initial, toast, h, esc }) {
     o.querySelector('[data-a="no"]').onclick = () => overlay(null);
   };
 
-  live = new Live(code, token, {
+  live = table.connect(code, token, {
     onState: render,
     onError: (m) => toast(m),
-    onStatus: (s) => {
-      if (s === "offline") banner("Reconnecting…", false, true);
-      if (s === "expired") { toast("This room has closed. Start a new game!", 4000); setTimeout(() => (location.hash = "#/"), 1500); }
-    },
   });
-  table.onHush = () => live.send({ type: "hush" });
   render(initial);
-  return { destroy() { live.close(); table.destroy(); } };
+  return { destroy() { table.destroy(); } };
 }
