@@ -21,7 +21,7 @@ A child plays on a cheap laptop or Chromebook. An AI agent or a desk robot sits 
 | --- | --- | --- |
 | ![Chess against an agent](docs/screenshots/responsive/desktop-chess-agent.png) | ![Word Tiles against Pebble](docs/screenshots/responsive/desktop-words-playing.png) | ![Guessing a robot's doodle](docs/screenshots/responsive/desktop-doodle-guessing.png) |
 
-Works from phone portrait (375 px) through tablet to desktop. On narrow screens the boards stack and size themselves to fit, with no sideways scrolling. More screenshots are in [`docs/screenshots/responsive`](docs/screenshots/responsive).
+Works on phones, tablets, Chromebooks and desktops, in both orientations. In **landscape** the board sits on one side and the friend, scores and controls on the other, sized from the screen height so nothing needs scrolling; in **portrait** they stack. Every screen except the lobby has a big **Back** button in the top-left corner. Screenshots of every game at five screen sizes are in [`docs/screenshots/layout`](docs/screenshots/layout) (older ones in [`docs/screenshots/responsive`](docs/screenshots/responsive)).
 
 ## How a game works
 
@@ -253,6 +253,7 @@ The deploy runs `scripts/build-wordlist.mjs` first, which packs the word list in
 npm run test:rules     # fast rules tests, no network
 npm run test:e2e       # both end-to-end games against the live deployment
 npm run test:local     # the same against the local worker
+npm run test:layout    # every game at five screen sizes in local Chrome (needs both local dev servers)
 ```
 
 `tests/e2e-doodle.mjs` plays freeform Guess My Doodle: free-text guesses both ways, the drawer's "yes", passing the pen, a secret word with a typo match, rude guesses refused, and that the secret word never reaches the guesser. It also checks `get_drawing` returns a real PNG.
@@ -267,7 +268,9 @@ npm run test:local     # the same against the local worker
 
 `tests/e2e-battleships.mjs` plays a whole game. A scripted "human" uses the browser's REST + websocket API, and a scripted bot uses only MCP tools. The test checks the handshake, joining by spoken code, full-room refusal, text filtering, placement, every shot, agreement on the winner, speech reaching the child's screen, and rematch.
 
-`tests/e2e-reconnect.mjs` runs the site's own live-connection code (`web/js/net.js`). A page reconnecting to a room that has gone (expired while the laptop slept) must be told the room has closed, not retry for ever on "Reconnecting…"; and a child playing Pebble who drops the connection must get the same seat and board back and keep playing.
+`tests/e2e-reconnect.mjs` runs the site's own live-connection code (`web/js/net.js`). A page reconnecting to a room that has gone (expired while the laptop slept) must be told the room has closed, not retry for ever on "Reconnecting…"; and a child playing Pebble who drops the connection must get the same seat and board back and keep playing. It also checks the backoff (1 s, 2 s, 4 s, 8 s, then every 10 s), that the page gives up after 2 minutes and stops trying until **Try again**, and that a tab becoming visible, the window getting focus or the device coming back online reconnects at once.
+
+`tests/e2e-layout.mjs` opens **every game** in a real browser (local Chrome via `playwright-core`) at five screen sizes: 800×1280 tablet portrait, 1280×800 tablet landscape, 1024×600 Chromebook, 360×740 phone portrait and 740×360 phone landscape. It fails if a game screen has no Back button (top-left, at least 48×48), scrolls sideways, needs scrolling in landscape to see the board and the turn banner, or has a main button under 48 px. It also checks the "Leave this game?" question, the browser's own back/forward, the "Couldn't reconnect" card (Try again / Back to lobby), reconnecting when the tab wakes, the closed-room message and the server-unreachable card, and saves screenshots to `docs/screenshots/layout/`. It needs both local dev servers (`npm run dev:worker`, `npm run dev:site`): `npm run test:layout`.
 
 ```bash
 npm run test:e2e                              # against the live deployment
@@ -291,6 +294,16 @@ robots/        robot kit: Python client and instructions for voice robots
 ## Adding a game
 
 Write a rules module in `shared/games/` with `create`, `applyMove`, `view`, `needsAction`, `isOver` and `resign` (and optionally `botMove` / `botLine` for the practice friend). Then register it in `shared/games/index.js` and add a UI in `web/js/games/`. The room, MCP tools and state envelope are shared.
+
+The UI gets the frame for free: call `createTable(...)` (`web/js/table.js`), put the board in `.board-wrap`, side panels in `.side-main` and extra controls in `.stage-extra`, and connect with `table.connect(code, token, { onState, onError })`. Never `new Live(...)` directly.
+
+### New game checklist
+
+- [ ] **Back button.** Comes from the shared header (`web/js/shell.js`). Don't hide or cover it; mid-game it asks "Leave this game?". Any dialog of your own uses `sheet()` from `shell.js`, which has its own Back.
+- [ ] **Both orientations.** Landscape: board beside the side column, no page scrolling. Size the board from `min(width, var(--board-h))` with `clamp()`, never a fixed height. Portrait: stacked. Add a short-landscape (`max-height: 520px`) rule if your board needs it.
+- [ ] **48 px touch targets** for every button (board squares may be smaller on phones).
+- [ ] **Shared reconnect.** Use `table.connect()`: it shows "Reconnecting…", gives up after 2 minutes with Try again / Back to lobby, reconnects when the tab wakes, and goes to the lobby when the room has closed.
+- [ ] **Add the game to `tests/e2e-layout.mjs`** (`GAMES` and `BOARD`) and run `npm run test:layout`; look at the screenshots.
 
 ## Credits and licence
 
